@@ -1,0 +1,18 @@
+[package]
+name = "pixel_raid_app"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "pixel_raid_android"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "pixel-raid-app"
+path = "src/main.rs"
+
+[dependencies]
+pixel_raid_core = { path = "../core" }
+macroquad = { version = "0.4", features = ["audio"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

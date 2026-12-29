@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#07060f" />
+    <title>PIXEL RAID — Rust WebAssembly Edition</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background:
+          radial-gradient(1100px 620px at 50% -10%, rgba(110, 66, 255, 0.32), transparent 70%),
+          radial-gradient(900px 500px at 100% 110%, rgba(255, 61, 129, 0.16), transparent 70%),
+          #07060f;
+        color: #e9e6f7;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      }
+      .shell {
+        width: min(1140px, 96vw);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        align-items: center;
+      }
+      .topbar {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 4px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .title {
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        color: #ffe45c;
+        text-shadow: 0 2px 0 #d13a2a, 0 4px 12px rgba(255, 70, 60, 0.45);
+        font-size: 18px;
+      }
+      .sub {
+        font-size: 11px;
+        letter-spacing: 0.2em;
+        color: rgba(103, 232, 249, 0.8);
+      }
+      .btn {
+        border: 2px solid #08060f;
+        border-radius: 6px;
+        background: #2b2450;
+        color: #e9e6f7;
+        padding: 6px 12px;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        box-shadow: 0 3px 0 #0b0816;
+      }
+      .btn:active {
+        transform: translateY(2px);
+        box-shadow: 0 1px 0 #0b0816;
+      }
+      .cabinet {
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        max-height: 82vh;
+        border-radius: 14px;
+        border: 5px solid #1b1433;
+        background: #0b0814;
+        padding: 6px;
+        box-shadow:
+          0 0 0 1px rgba(255, 120, 160, 0.2),
+          0 24px 70px -18px rgba(120, 80, 255, 0.75);
+      }
+      canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+        border-radius: 8px;
+        background: #000;
+        image-rendering: pixelated;
+        image-rendering: crisp-edges;
+        touch-action: none;
+        outline: none;
+      }
+      .hint {
+        font-size: 11px;
+        color: rgba(255, 255, 255, 0.45);
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="topbar">
+        <div class="brand">
+          <span class="title">PIXEL RAID</span>
+          <span class="sub">RUST · WEBASSEMBLY</span>
+        </div>
+        <button class="btn" id="fs-btn" type="button">FULLSCREEN</button>
+      </div>
+      <div class="cabinet">
+        <canvas id="glcanvas" tabindex="1"></canvas>
+      </div>
+      <div class="hint">
+        MOVE: A/D or ←/→ · JUMP: SPACE/W/↑ · FIRE: J/Z/SHIFT · PAUSE: ESC/P · MUTE: M · GFX: G · TOUCH: T
+      </div>
+    </div>
+    <script src="mq_js_bundle.js"></script>
+    <script>
+      const canvas = document.getElementById("glcanvas");
+      document.getElementById("fs-btn").addEventListener("click", () => {
+        if (document.fullscreenElement) document.exitFullscreen();
+        else canvas.requestFullscreen?.();
+        canvas.focus();
+      });
+      canvas.addEventListener("pointerdown", () => canvas.focus());
+      load("pixel_raid_app.wasm");
+    </script>
+  </body>
+</html>

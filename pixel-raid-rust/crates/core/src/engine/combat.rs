@@ -1,0 +1,419 @@
+use crate::constants::*;
+use crate::types::*;
+
+use super::physics::{approach, move_body_raw, overlaps};
+use super::Game;
+
+impl Game {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn add_bullet(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        vx: f32,
+        vy: f32,
+        w: f32,
+        h: f32,
+        dmg: f32,
+        kind: BulletKind,
+        color: u32,
+        core: u32,
+        pierce: i32,
+        grav: f32,
+        life: f32,
+    ) {
+        let friendly = matches!(kind, BulletKind::Pulse | BulletKind::Spread | BulletKind::Laser);
+        self.bullets.push(Bullet {
+            x: cx - w / 2.0,
+            y: cy - h / 2.0,
+            vx,
+            vy,
+            w,
+            h,
+            life,
+            dmg,
+            friendly,
+            kind,
+            color,
+            core,
+            pierce,
+            hits: Vec::new(),
+            t: 0.0,
+            grav,
+        });
+    }
+
+    pub(super) fn update_lost(&mut self, dt: f32) {
+        for l in &mut self.lost {
+            l.life -= dt;
+            l.vy += 700.0 * dt;
+            l.x += l.vx * dt;
+            l.y += l.vy * dt;
+        }
+        self.lost.retain(|l| l.life > 0.0);
+    }
+
+    pub(super) fn update_bullets(&mut self, dt: f32) {
+        let mut spawned_from_orbs: Vec<(f32, f32, f32, f32)> = Vec::new();
+        let mut orb_puffs: Vec<(f32, f32)> = Vec::new();
+        let mut enemy_puffs: Vec<(f32, f32, u32, usize)> = Vec::new();
+        let mut hurt_player_hit: Option<(i32, f32)> = None;
+        let mut enemy_hits: Vec<(usize, f32)> = Vec::new();
+        let mut boss_hit_dmg = 0.0f32;
+        let mut boss_hit_puffs: Vec<(f32, f32)> = Vec::new();
+        let mut boss_killed = false;
+
+        let p_dead = self.player.dead;
+        let px = self.player.x;
+        let py = self.player.y;
+        let pw = self.player.w;
+        let ph = self.player.h;
+
+        let boss_info = self.boss.as_ref().and_then(|b| {
+            if !b.dead && b.state != BossState::Enter && b.state != BossState::Dying {
+                Some((b.id, b.x + 5.0, b.y + 4.0, b.w - 10.0, b.h - 8.0, b.state == BossState::Hover && b.vulnerable <= 0.0))
+            } else {
+                None
+            }
+        });
+
+        for b in &mut self.bullets {
+            b.life -= dt;
+            b.t += dt;
+            b.x += b.vx * dt;
+            b.y += b.vy * dt;
+            if b.grav != 0.0 {
+                b.vy = (b.vy + b.grav * dt).min(600.0);
+            }
+            if b.kind == BulletKind::Orb && (b.y > GROUND_ROW as f32 * TILE_F - 24.0 || b.life < 1.2) {
+                let n = 5;
+                for i in 0..n {
+                    let a = std::f32::consts::PI * (0.18 + (i as f32 / (n - 1) as f32) * 0.64);
+                    spawned_from_orbs.push((b.x + b.w / 2.0, b.y + b.h / 2.0, a.cos() * 120.0, a.sin() * 120.0));
+                }
+                orb_puffs.push((b.x + b.w / 2.0, b.y + b.h / 2.0));
+                b.life = 0.0;
+                continue;
+            }
+            if !b.friendly {
+                if !p_dead && overlaps(b.x, b.y, b.w, b.h, px, py, pw, ph) {
+                    hurt_player_hit = Some((b.dmg as i32, b.x + b.w / 2.0));
+                    enemy_puffs.push((b.x + b.w / 2.0, b.y + b.h / 2.0, b.color, 4));
+                    b.life = 0.0;
+                }
+                continue;
+            }
+            if p_dead {
+                continue;
+            }
+            for (ei, e) in self.enemies.iter().enumerate() {
+                if e.dead || !e.active || b.hits.contains(&e.id) {
+                    continue;
+                }
+                if !overlaps(b.x, b.y, b.w, b.h, e.x, e.y, e.w, e.h) {
+                    continue;
+                }
+                enemy_hits.push((ei, b.dmg));
+                enemy_puffs.push((b.x + b.w / 2.0, b.y + b.h / 2.0, b.color, 3));
+                if b.pierce > 0 {
+                    b.pierce -= 1;
+                    b.hits.push(e.id);
+                } else {
+                    b.life = 0.0;
+                    break;
+                }
+            }
+            if b.life <= 0.0 {
+                continue;
+            }
+            if let Some((bid, hbx, hby, hbw, hbh, normal_mult)) = boss_info {
+                if !b.hits.contains(&bid) && overlaps(b.x, b.y, b.w, b.h, hbx, hby, hbw, hbh) {
+                    let mult = if normal_mult { 1.0 } else { 1.35 };
+                    b.hits.push(bid);
+                    boss_hit_dmg += b.dmg * mult;
+                    boss_hit_puffs.push((b.x + b.w / 2.0, b.y + b.h / 2.0));
+                    if b.pierce > 0 {
+                        b.pierce -= 1;
+                    } else {
+                        b.life = 0.0;
+                    }
+                }
+            }
+        }
+
+        for (x, y, vx, vy) in spawned_from_orbs {
+            self.add_bullet(x, y, vx, vy, 7.0, 7.0, 1.0, BulletKind::Boss, 0xFFFF9A3C, 0xFFFFE45C, 0, 0.0, 3.0);
+        }
+        for (x, y) in orb_puffs {
+            self.puff(x, y, 0xFFFFB347, 6);
+            self.audio_events.push(AudioEvent::Hit);
+        }
+        for (x, y, col, cnt) in enemy_puffs {
+            self.puff(x, y, col, cnt);
+        }
+        if let Some((dmg, from_x)) = hurt_player_hit {
+            self.hurt_player(dmg, from_x, true);
+        }
+        for (ei, dmg) in enemy_hits {
+            self.damage_enemy_by_idx(ei, dmg);
+        }
+        if boss_hit_dmg > 0.0 {
+            for (x, y) in boss_hit_puffs {
+                self.puff(x, y, 0xFFFFE45C, 4);
+            }
+            self.audio_events.push(AudioEvent::BossHit);
+            if let Some(boss) = self.boss.as_mut() {
+                boss.hp -= boss_hit_dmg;
+                boss.hit_flash = 0.08;
+                if boss.hp <= 0.0 {
+                    boss.hp = 0.0;
+                    boss.state = BossState::Dying;
+                    boss.timer = 1.5;
+                    boss.dead_t = 0.0;
+                    boss.hit_flash = 0.0;
+                    boss_killed = true;
+                }
+            }
+            if boss_killed {
+                self.audio_events.push(AudioEvent::StopMusic);
+                self.flash = 0.5;
+                self.shake = 10.0;
+                self.bullets.retain(|q| q.friendly);
+            }
+        }
+    }
+
+    pub(super) fn update_pickups(&mut self, dt: f32) {
+        let mut collected: Vec<PickupKind> = Vec::new();
+        for k in &mut self.pickups {
+            k.t += dt;
+            if !k.on_ground {
+                k.vy = (k.vy + GRAVITY * dt).min(MAX_FALL);
+                k.vx = approach(k.vx, 0.0, 90.0 * dt);
+                let r = move_body_raw(&self.level, &mut k.x, &mut k.y, k.w, k.h, &mut k.vx, &mut k.vy, &mut k.on_ground, dt, true, false);
+                if r.landed {
+                    k.on_ground = true;
+                    k.vx = 0.0;
+                }
+            }
+            if !self.player.dead && overlaps(k.x, k.y, k.w, k.h, self.player.x, self.player.y, self.player.w, self.player.h) {
+                collected.push(k.kind);
+                k.life = 0.0;
+            }
+            if k.y > VIEW_H_F + 30.0 {
+                k.life = 0.0;
+            }
+        }
+        self.pickups.retain(|k| k.life > 0.0);
+        for kind in collected {
+            self.apply_pickup(kind);
+        }
+    }
+
+    pub(super) fn spawn_pickup(&mut self, x: f32, y: f32, forced: Option<PickupKind>) {
+        let kind = if let Some(f) = forced {
+            f
+        } else {
+            let table = [
+                (PickupKind::Health, if self.player.hp < MAX_HP - 1 { 0.30 } else { 0.12 }),
+                (PickupKind::Spread, if self.player.weapon == WeaponKind::Spread { 0.08 } else { 0.22 }),
+                (PickupKind::Laser, if self.player.weapon == WeaponKind::Laser { 0.06 } else { 0.19 }),
+                (PickupKind::Rapid, 0.17),
+                (PickupKind::Shield, 0.15),
+                (PickupKind::Life, 0.05),
+            ];
+            let total: f32 = table.iter().map(|t| t.1).sum();
+            let mut roll = self.rng.f32() * total;
+            let mut pick = PickupKind::Health;
+            for &(k, w) in &table {
+                roll -= w;
+                if roll <= 0.0 {
+                    pick = k;
+                    break;
+                }
+            }
+            pick
+        };
+        let vx = (self.rng.f32() - 0.5) * 50.0;
+        self.pickups.push(Pickup {
+            x: x - 6.0,
+            y: y - 6.0,
+            w: 12.0,
+            h: 12.0,
+            vx,
+            vy: -120.0,
+            kind,
+            t: 0.0,
+            on_ground: false,
+            life: 30.0,
+        });
+    }
+
+    fn apply_pickup(&mut self, kind: PickupKind) {
+        let info = kind.info();
+        let text = match kind {
+            PickupKind::Health => {
+                self.player.hp = (self.player.hp + 1).min(MAX_HP);
+                "+1 ARMOR"
+            }
+            PickupKind::Spread => {
+                self.player.weapon = WeaponKind::Spread;
+                info.label
+            }
+            PickupKind::Laser => {
+                self.player.weapon = WeaponKind::Laser;
+                info.label
+            }
+            PickupKind::Rapid => {
+                self.player.rapid = true;
+                "RAPID FIRE"
+            }
+            PickupKind::Shield => {
+                self.player.shield = true;
+                "SHIELD"
+            }
+            PickupKind::Life => {
+                self.lives += 1;
+                self.audio_events.push(AudioEvent::OneUp);
+                info.label
+            }
+        };
+        if kind != PickupKind::Life {
+            self.audio_events.push(AudioEvent::Pickup);
+        }
+        let cx = self.player.x + self.player.w / 2.0;
+        let cy = self.player.y + self.player.h / 2.0;
+        self.add_floater(cx, self.player.y - 12.0, text, info.color);
+        self.burst(cx, cy, info.color, 12, 140.0, ParticleShape::Plus);
+    }
+
+    pub(super) fn update_particles(&mut self, dt: f32) {
+        let damp = 1.0 - (dt * 2.2).min(0.9);
+        for q in &mut self.particles {
+            q.life -= dt;
+            q.x += q.vx * dt;
+            q.y += q.vy * dt;
+            q.vy += q.grav * dt;
+            q.vx *= damp;
+        }
+        self.particles.retain(|q| q.life > 0.0);
+    }
+
+    pub(super) fn update_floaters(&mut self, dt: f32) {
+        for f in &mut self.floaters {
+            f.life -= dt;
+        }
+        self.floaters.retain(|f| f.life > 0.0);
+    }
+
+    pub(super) fn add_floater(&mut self, x: f32, y: f32, text: &str, color: u32) {
+        self.floaters.push(Floater { x, y, text: text.to_string(), life: 0.95, color });
+        if self.floaters.len() > 24 {
+            self.floaters.remove(0);
+        }
+    }
+
+    pub(super) fn burst(&mut self, x: f32, y: f32, color: u32, count: usize, speed: f32, shape: ParticleShape) {
+        for _ in 0..count {
+            let a = self.rng.f32() * std::f32::consts::TAU;
+            let sp = speed * (0.35 + self.rng.f32() * 0.8);
+            self.particles.push(Particle {
+                x,
+                y,
+                vx: a.cos() * sp,
+                vy: a.sin() * sp - speed * 0.2,
+                life: 0.28 + self.rng.f32() * 0.35,
+                max: 0.6,
+                size: 1 + self.rng.usize(3) as i32,
+                color,
+                grav: 420.0,
+                shape,
+            });
+        }
+    }
+
+    pub(super) fn puff(&mut self, x: f32, y: f32, color: u32, count: usize) {
+        for _ in 0..count {
+            self.particles.push(Particle {
+                x: x + (self.rng.f32() - 0.5) * 6.0,
+                y: y + (self.rng.f32() - 0.5) * 6.0,
+                vx: (self.rng.f32() - 0.5) * 60.0,
+                vy: -self.rng.f32() * 50.0,
+                life: 0.22 + self.rng.f32() * 0.18,
+                max: 0.4,
+                size: 1 + self.rng.usize(2) as i32,
+                color,
+                grav: 60.0,
+                shape: ParticleShape::Sq,
+            });
+        }
+    }
+
+    pub(super) fn confetti(&mut self) {
+        const COLORS: [u32; 6] = [0xFFFFE45C, 0xFF4DE2FF, 0xFFFF5D6C, 0xFF7CFF9B, 0xFFFF8AD8, 0xFFFFFFFF];
+        for _ in 0..70 {
+            self.particles.push(Particle {
+                x: self.cam_x + self.rng.f32() * VIEW_W_F,
+                y: -10.0 - self.rng.f32() * 60.0,
+                vx: (self.rng.f32() - 0.5) * 60.0,
+                vy: 40.0 + self.rng.f32() * 90.0,
+                life: 2.0 + self.rng.f32() * 1.5,
+                max: 3.5,
+                size: 1 + self.rng.usize(3) as i32,
+                color: COLORS[self.rng.usize(COLORS.len())],
+                grav: 60.0,
+                shape: ParticleShape::Sq,
+            });
+        }
+    }
+
+    pub(super) fn resolve_player_hits(&mut self) {
+        if self.player.dead {
+            return;
+        }
+        if let Some(boss) = self.boss.as_ref() {
+            if !boss.dead && boss.state != BossState::Enter && boss.state != BossState::Dying {
+                if overlaps(self.player.x, self.player.y, self.player.w, self.player.h, boss.x + 10.0, boss.y + 10.0, boss.w - 20.0, boss.h - 20.0)
+                    && (boss.state == BossState::Slam || !self.player.on_ground)
+                {
+                    let bx = boss.x + boss.w / 2.0;
+                    self.hurt_player(1, bx, true);
+                }
+            }
+        }
+
+        let mut stomped: Vec<(usize, f32, f32)> = Vec::new();
+        let mut hurt_from: Option<f32> = None;
+
+        for (i, e) in self.enemies.iter().enumerate() {
+            if e.dead || !e.active {
+                continue;
+            }
+            if !overlaps(self.player.x, self.player.y, self.player.w, self.player.h, e.x, e.y, e.w, e.h) {
+                continue;
+            }
+            let EntityKind::Enemy(k) = e.kind else {
+                continue;
+            };
+            let feet = self.player.y + self.player.h;
+            if k.is_stompable() && self.player.vy > 40.0 && feet - e.y < 12.0 {
+                stomped.push((i, e.y, self.player.x + self.player.w / 2.0));
+                continue;
+            }
+            hurt_from = Some(e.x + e.w / 2.0);
+        }
+
+        for (idx, ey, px_mid) in stomped {
+            self.player.vy = -330.0;
+            self.player.jump_cut = true;
+            self.player.on_ground = false;
+            self.player.y = ey - self.player.h;
+            self.damage_enemy_by_idx(idx, 1.0);
+            self.puff(px_mid, ey, 0xFFFFFFFF, 5);
+            self.audio_events.push(AudioEvent::Hit);
+        }
+        if let Some(from_x) = hurt_from {
+            self.hurt_player(1, from_x, true);
+        }
+    }
+}

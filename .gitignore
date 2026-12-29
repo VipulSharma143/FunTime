@@ -1,0 +1,22 @@
+# Rust build artifacts
+**/target/
+
+# Android generated & local build files
+pixel-raid-rust/android/.gradle/
+pixel-raid-rust/android/build/
+pixel-raid-rust/android/app/build/
+pixel-raid-rust/android/local.properties
+pixel-raid-rust/android/app/src/main/jniLibs/
+*.apk
+*.aab
+
+# Node / frontend build artifacts
+node_modules/
+dist/
+
+# OS / archive metadata & local env secrets
+__MACOSX/
+.DS_Store
+Thumbs.db
+.env
+.env.*

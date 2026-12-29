@@ -1,0 +1,622 @@
+pub mod boss;
+pub mod combat;
+pub mod enemies;
+pub mod physics;
+pub mod player;
+
+use crate::constants::*;
+use crate::level::{generate_level, LevelData};
+use crate::rng::FastRng;
+use crate::types::*;
+
+use physics::{clamp, lerp, move_body_raw};
+
+#[derive(Debug, Clone)]
+pub struct RenderSnapshot<'a> {
+    pub mode: Mode,
+    pub stage: i32,
+    pub theme: usize,
+    pub time: f32,
+    pub cam_x: f32,
+    pub level: &'a LevelData,
+    pub player: &'a PlayerState,
+    pub enemies: &'a [Enemy],
+    pub bullets: &'a [Bullet],
+    pub particles: &'a [Particle],
+    pub floaters: &'a [Floater],
+    pub pickups: &'a [Pickup],
+    pub lost: &'a [LostPowerUp],
+    pub portal: Option<&'a Portal>,
+    pub boss: Option<&'a Enemy>,
+    pub boss_intro: f32,
+    pub shake: f32,
+    pub flash: f32,
+    pub stage_clear_t: f32,
+    pub demo_x: f32,
+    pub intro_t: f32,
+}
+
+pub struct Game {
+    pub input: InputState,
+    pub mode: Mode,
+    pub stage: i32,
+    pub score: i32,
+    pub hi: i32,
+    pub lives: i32,
+    pub muted: bool,
+
+    pub level: LevelData,
+    pub seed: u32,
+    pub player: PlayerState,
+    pub enemies: Vec<Enemy>,
+    pub bullets: Vec<Bullet>,
+    pub particles: Vec<Particle>,
+    pub floaters: Vec<Floater>,
+    pub pickups: Vec<Pickup>,
+    pub lost: Vec<LostPowerUp>,
+    pub portal: Option<Portal>,
+    pub boss: Option<Enemy>,
+
+    pub spawn_t: f32,
+    pub spawn_index: usize,
+    pub cam_x: f32,
+    pub time: f32,
+    pub stage_time: f32,
+    pub demo_t: f32,
+    pub shake: f32,
+    pub flash: f32,
+    pub boss_intro: f32,
+    pub arena_locked: bool,
+    pub arena_x: f32,
+    pub stage_clear_t: f32,
+    pub clear_reported: bool,
+    pub stage_summary: Option<StageSummary>,
+    pub next_life_at: i32,
+    pub game_over_t: f32,
+    pub prev_jump: bool,
+    pub jump_queued: bool,
+    pub next_id: u32,
+
+    pub rng: FastRng,
+    pub audio_events: Vec<AudioEvent>,
+    idle_demo: PlayerState,
+}
+
+impl Game {
+    pub fn new(seed: u64, saved_hi: i32, muted: bool) -> Self {
+        let level_seed = ((seed % 90000) + 1) as u32;
+        let mut g = Self {
+            input: InputState::default(),
+            mode: Mode::Title,
+            stage: 1,
+            score: 0,
+            hi: saved_hi.max(0),
+            lives: 3,
+            muted,
+            level: generate_level(1, level_seed),
+            seed: level_seed,
+            player: Self::make_player(40.0, GROUND_ROW as f32 * TILE_F - 16.0),
+            enemies: Vec::with_capacity(32),
+            bullets: Vec::with_capacity(64),
+            particles: Vec::with_capacity(256),
+            floaters: Vec::with_capacity(24),
+            pickups: Vec::with_capacity(16),
+            lost: Vec::with_capacity(8),
+            portal: None,
+            boss: None,
+            spawn_t: SPAWN_FIRST_DELAY,
+            spawn_index: 0,
+            cam_x: 0.0,
+            time: 0.0,
+            stage_time: 0.0,
+            demo_t: 0.0,
+            shake: 0.0,
+            flash: 0.0,
+            boss_intro: 0.0,
+            arena_locked: false,
+            arena_x: -1.0,
+            stage_clear_t: 0.0,
+            clear_reported: false,
+            stage_summary: None,
+            next_life_at: 6000,
+            game_over_t: 0.0,
+            prev_jump: false,
+            jump_queued: false,
+            next_id: 1,
+            rng: FastRng::new(seed),
+            audio_events: Vec::with_capacity(16),
+            idle_demo: Self::make_player(74.0, GROUND_ROW as f32 * TILE_F - 16.0),
+        };
+        g.load_stage(1);
+        g.mode = Mode::Title;
+        g
+    }
+
+    pub fn take_audio_events(&mut self) -> Vec<AudioEvent> {
+        std::mem::take(&mut self.audio_events)
+    }
+
+    pub fn set_muted(&mut self, m: bool) {
+        self.muted = m;
+        self.audio_events.push(AudioEvent::SetMuted(m));
+    }
+
+    pub fn toggle_mute(&mut self) -> bool {
+        let next = !self.muted;
+        self.set_muted(next);
+        next
+    }
+
+    pub fn start_game(&mut self) {
+        self.stage = 1;
+        self.score = 0;
+        self.lives = 3;
+        self.next_life_at = 6000;
+        self.seed = ((self.rng.next_u64() % 90000) + 1) as u32;
+        self.load_stage(1);
+        self.mode = Mode::Playing;
+        self.clear_reported = false;
+        self.stage_summary = None;
+        self.input = InputState::default();
+        self.audio_events.push(AudioEvent::Start);
+        self.audio_events.push(AudioEvent::StartMusic);
+    }
+
+    pub fn next_stage(&mut self) {
+        if self.mode != Mode::Clear {
+            return;
+        }
+        self.stage += 1;
+        let (weapon, rapid, shield) = (self.player.weapon, self.player.rapid, self.player.shield);
+        self.load_stage(self.stage);
+        self.player.weapon = weapon;
+        self.player.rapid = rapid;
+        self.player.shield = shield;
+        self.mode = Mode::Playing;
+        self.clear_reported = false;
+        self.stage_summary = None;
+        self.input = InputState::default();
+        self.audio_events.push(AudioEvent::StartMusic);
+    }
+
+    pub fn retry_stage(&mut self) {
+        self.lives = 3;
+        self.load_stage(self.stage);
+        self.mode = Mode::Playing;
+        self.clear_reported = false;
+        self.stage_summary = None;
+        self.input = InputState::default();
+        self.audio_events.push(AudioEvent::StartMusic);
+    }
+
+    pub fn pause(&mut self) {
+        if self.mode != Mode::Playing {
+            return;
+        }
+        self.mode = Mode::Paused;
+        self.audio_events.push(AudioEvent::StopMusic);
+    }
+
+    pub fn resume(&mut self) {
+        if self.mode != Mode::Paused {
+            return;
+        }
+        self.mode = Mode::Playing;
+        self.audio_events.push(AudioEvent::StartMusic);
+    }
+
+    pub fn toggle_pause(&mut self) {
+        if self.mode == Mode::Playing {
+            self.pause();
+        } else if self.mode == Mode::Paused {
+            self.resume();
+        }
+    }
+
+    pub fn to_title(&mut self) {
+        if self.score > self.hi {
+            self.hi = self.score;
+        }
+        self.load_stage(1);
+        self.mode = Mode::Title;
+        self.stage_summary = None;
+        self.input = InputState::default();
+        self.audio_events.push(AudioEvent::StopMusic);
+    }
+
+    pub fn can_advance(&self) -> bool {
+        match self.mode {
+            Mode::Clear => self.clear_reported,
+            Mode::GameOver => self.game_over_t <= 0.0,
+            _ => false,
+        }
+    }
+
+    pub fn press_jump(&mut self) {
+        self.input.jump = true;
+        self.jump_queued = true;
+    }
+
+    pub fn hud_state(&self) -> HudState {
+        let boss = self.boss.as_ref();
+        HudState {
+            mode: self.mode,
+            score: self.score,
+            hi: self.hi,
+            stage: self.stage,
+            hp: self.player.hp.max(0),
+            max_hp: MAX_HP,
+            lives: self.lives,
+            weapon: self.player.weapon,
+            rapid: self.player.rapid,
+            shield: self.player.shield,
+            boss_active: boss.is_some_and(|b| !b.dead) && self.arena_locked,
+            boss_hp: boss.map_or(0.0, |b| b.hp.max(0.0)),
+            boss_max: boss.map_or(1.0, |b| b.max_hp.max(1.0)),
+            boss_name: BOSS_NAME,
+            progress: clamp(self.player.x / self.level.width.max(1.0), 0.0, 1.0),
+            muted: self.muted,
+            checkpoint: self.player.has_cp,
+        }
+    }
+
+    pub fn render_snapshot(&self) -> RenderSnapshot<'_> {
+        let title = self.mode == Mode::Title;
+        RenderSnapshot {
+            mode: self.mode,
+            stage: self.stage,
+            theme: self.level.theme,
+            time: self.time,
+            cam_x: if title { 46.0 + (self.demo_t * 0.22).sin() * 44.0 } else { self.cam_x },
+            level: &self.level,
+            player: if title { &self.idle_demo } else { &self.player },
+            enemies: &self.enemies,
+            bullets: &self.bullets,
+            particles: &self.particles,
+            floaters: &self.floaters,
+            pickups: &self.pickups,
+            lost: &self.lost,
+            portal: self.portal.as_ref(),
+            boss: self.boss.as_ref(),
+            boss_intro: if title { 0.0 } else { self.boss_intro },
+            shake: self.shake,
+            flash: self.flash,
+            stage_clear_t: if self.mode == Mode::Clear { self.stage_clear_t } else { 0.0 },
+            demo_x: self.demo_t,
+            intro_t: self.stage_time,
+        }
+    }
+
+    pub fn load_stage(&mut self, stage: i32) {
+        self.level = generate_level(stage, self.seed);
+        self.arena_x = self.level.arena_x;
+        self.arena_locked = false;
+        self.boss = None;
+        self.boss_intro = 0.0;
+        self.enemies.clear();
+        self.bullets.clear();
+        self.particles.clear();
+        self.floaters.clear();
+        self.pickups.clear();
+        self.lost.clear();
+        self.spawn_t = SPAWN_FIRST_DELAY;
+        self.spawn_index = 0;
+        self.cam_x = 0.0;
+        self.stage_time = 0.0;
+        self.stage_clear_t = 0.0;
+        self.clear_reported = false;
+        self.stage_summary = None;
+        self.game_over_t = 0.0;
+        self.next_id = 1;
+        self.jump_queued = false;
+        self.prev_jump = false;
+        self.player = Self::make_player(self.level.spawn.x, self.level.spawn.y);
+        self.idle_demo = Self::make_player(self.level.spawn.x + 34.0, self.level.spawn.y);
+        self.portal = Some(Portal {
+            x: self.level.portal.x,
+            y: self.level.portal.y,
+            w: self.level.portal.w,
+            h: self.level.portal.h,
+            active: !self.level.has_boss,
+            t: 0.0,
+        });
+        let spawns = self.level.enemies.clone();
+        for s in spawns {
+            let e = self.make_enemy(EntityKind::Enemy(s.kind), s.x, s.y, s.row);
+            self.enemies.push(e);
+        }
+    }
+
+    pub fn tick(&mut self, dt: f32) {
+        self.time += dt;
+        match self.mode {
+            Mode::Paused => {}
+            Mode::Title => {
+                self.demo_t += dt;
+            }
+            Mode::Playing => self.update_playing(dt),
+            Mode::Clear => self.update_clear(dt),
+            Mode::GameOver => {
+                self.update_particles(dt);
+                self.update_floaters(dt);
+                self.shake = (self.shake - dt * 32.0).max(0.0);
+                self.flash = (self.flash - dt * 2.4).max(0.0);
+                self.game_over_t -= dt;
+            }
+        }
+    }
+
+    fn update_clear(&mut self, dt: f32) {
+        self.update_particles(dt);
+        self.update_floaters(dt);
+        self.shake = (self.shake - dt * 32.0).max(0.0);
+        self.flash = (self.flash - dt * 2.4).max(0.0);
+        self.stage_clear_t -= dt;
+        if let Some(p) = self.portal.as_mut() {
+            p.t += dt;
+        }
+        if !self.player.dead {
+            self.player.vy = (self.player.vy + GRAVITY * dt).min(MAX_FALL);
+            let p = &mut self.player;
+            move_body_raw(&self.level, &mut p.x, &mut p.y, p.w, p.h, &mut p.vx, &mut p.vy, &mut p.on_ground, dt, true, false);
+        }
+        if self.stage_clear_t <= 0.0 && !self.clear_reported {
+            self.clear_reported = true;
+            self.stage_summary = Some(StageSummary {
+                stage: self.stage,
+                score: self.score,
+                hp: self.player.hp,
+                lives: self.lives,
+                time: self.stage_time,
+                next_stage: self.stage + 1,
+                has_next: true,
+            });
+        }
+    }
+
+    fn update_playing(&mut self, dt: f32) {
+        self.stage_time += dt;
+        if self.boss_intro > 0.0 {
+            self.boss_intro -= dt;
+        }
+        self.update_player(dt);
+        self.update_spawner(dt);
+        self.update_enemies(dt);
+        self.update_lost(dt);
+        self.update_boss(dt);
+        self.update_bullets(dt);
+        self.update_pickups(dt);
+        self.update_particles(dt);
+        self.update_floaters(dt);
+        self.resolve_player_hits();
+        self.check_checkpoints();
+        self.check_portal();
+        self.update_camera(dt);
+        self.shake = (self.shake - dt * 32.0).max(0.0);
+        self.flash = (self.flash - dt * 2.4).max(0.0);
+        if let Some(portal) = self.portal.as_mut() {
+            portal.t += dt;
+        }
+        self.enemies.retain(|e| !(e.dead && e.dead_t > 0.45));
+        let min_bx = self.cam_x - 80.0;
+        let max_bx = self.cam_x + VIEW_W_F + 80.0;
+        self.bullets.retain(|b| b.life > 0.0 && b.x > min_bx && b.x < max_bx && b.y > -60.0 && b.y < VIEW_H_F + 40.0);
+        if self.particles.len() > 420 {
+            let excess = self.particles.len() - 420;
+            self.particles.drain(0..excess);
+        }
+    }
+
+    fn update_camera(&mut self, dt: f32) {
+        let target = if self.arena_locked && self.arena_x >= 0.0 {
+            self.arena_x
+        } else {
+            clamp(self.player.x + self.player.w / 2.0 - VIEW_W_F * 0.42, 0.0, (self.level.width - VIEW_W_F).max(0.0))
+        };
+        let target = if self.level.width <= VIEW_W_F { 0.0 } else { target };
+        self.cam_x = lerp(self.cam_x, target, 1.0 - (-dt * 7.0).exp());
+        if (self.cam_x - target).abs() < 0.4 {
+            self.cam_x = target;
+        }
+        if self.level.has_boss && !self.arena_locked && !self.player.dead && self.player.x > self.arena_x + 64.0 {
+            self.arena_locked = true;
+            self.boss_intro = 2.5;
+            self.spawn_boss();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_simulation_flow_and_boss() {
+        let mut g = Game::new(4242, 0, false);
+        assert_eq!(g.mode, Mode::Title);
+        for _ in 0..30 {
+            g.tick(STEP);
+        }
+        assert_eq!(g.mode, Mode::Title);
+
+        g.start_game();
+        assert_eq!(g.mode, Mode::Playing);
+        for i in 0..60 * 15 {
+            g.input.right = true;
+            g.input.fire = true;
+            g.input.jump = (i % 44) < 16;
+            if g.mode == Mode::GameOver && g.can_advance() {
+                g.retry_stage();
+            }
+            if g.mode == Mode::Clear && g.can_advance() {
+                g.next_stage();
+            }
+            g.tick(STEP);
+        }
+        assert!(g.player.x > 40.0);
+
+        g.start_game();
+        g.tick(STEP);
+        let portal_x = g.portal.as_ref().unwrap().x;
+        g.player.x = portal_x - 64.0;
+        g.player.y = 224.0;
+        g.player.vy = 0.0;
+        g.input = InputState { right: true, ..Default::default() };
+        for _ in 0..360 {
+            if g.mode != Mode::Playing {
+                break;
+            }
+            g.player.hp = 5;
+            g.player.dead = false;
+            g.player.invuln = 5.0;
+            g.tick(STEP);
+        }
+        assert_eq!(g.mode, Mode::Clear);
+        for _ in 0..200 {
+            g.tick(STEP);
+        }
+        assert!(g.can_advance());
+        g.next_stage();
+        assert_eq!(g.stage, 2);
+        assert_eq!(g.mode, Mode::Playing);
+
+        g.start_game();
+        g.stage = 3;
+        g.load_stage(3);
+        g.mode = Mode::Playing;
+        assert!(g.level.has_boss);
+        g.player.x = g.arena_x + 70.0;
+        g.player.y = 224.0;
+        for _ in 0..10 {
+            g.tick(STEP);
+        }
+        assert!(g.boss.is_some());
+
+        let plat_x = g.level.arena_x + 5.0 * 16.0;
+        let mut f = 0;
+        while g.boss.as_ref().is_some_and(|b| !b.dead) && f < 60 * 150 {
+            let bx = g.boss.as_ref().unwrap().x + g.boss.as_ref().unwrap().w / 2.0;
+            g.player.dead = false;
+            g.player.dead_t = 0.0;
+            g.player.x = plat_x;
+            g.player.y = 144.0;
+            g.player.vx = 0.0;
+            g.player.vy = 0.0;
+            g.player.on_ground = true;
+            g.player.hp = 5;
+            g.player.invuln = 1.0;
+            g.player.facing = if bx > g.player.x + g.player.w / 2.0 { 1 } else { -1 };
+            g.input = InputState { fire: true, ..Default::default() };
+            g.tick(STEP);
+            f += 1;
+        }
+        assert!(g.boss.as_ref().unwrap().dead);
+        assert!(g.portal.as_ref().unwrap().active);
+    }
+
+    #[test]
+    fn test_contra_multi_tier_drop_and_climb() {
+        let mut g = Game::new(1337, 0, false);
+        g.start_game();
+        g.stage = 2;
+        g.load_stage(2);
+        g.mode = Mode::Playing;
+
+        // Verify multi-tier platforms exist across multiple heights in generated levels
+        let plat_rows_used: std::collections::HashSet<usize> = PLAT_ROWS
+            .iter()
+            .copied()
+            .filter(|&r| {
+                (0..g.level.cols as i32).any(|c| g.level.tile_at(c, r) == crate::level::T_PLAT)
+            })
+            .map(|r| r as usize)
+            .collect();
+        assert!(plat_rows_used.len() >= 3, "Expected multi-tier platforms, saw rows {:?}", plat_rows_used);
+
+        // Place player atop boss/arena multi-tier stack in stage 3 and test single-tap drop vs hold drop
+        g.stage = 3;
+        g.load_stage(3);
+        g.mode = Mode::Playing;
+        // Tier 2 (row 6, y=96) -> top at 96 => player y=80 at col 5
+        g.player.x = g.level.arena_x + 5.0 * TILE_F;
+        g.player.y = 6.0 * TILE_F - PLAYER_H;
+        g.player.vy = 0.0;
+        g.player.on_ground = true;
+
+        // Tap Down + Jump together (Contra drop combo): must drop DOWN cleanly without jumping above y=80
+        g.input = InputState { down: true, jump: true, ..Default::default() };
+        g.tick(STEP);
+        g.input = InputState::default();
+        for _ in 0..35 {
+            g.tick(STEP);
+        }
+        assert!(
+            g.player.y > 6.0 * TILE_F,
+            "Player should have dropped below row 6 catwalk, got y={}",
+            g.player.y
+        );
+    }
+
+    #[test]
+    fn test_eight_way_contra_aiming_and_weapons() {
+        let mut g = Game::new(777, 0, false);
+        g.start_game();
+        g.tick(STEP);
+        let start_y = g.player.y;
+
+        // 1. Holding Up shoots straight UP without jumping
+        g.bullets.clear();
+        g.player.fire_cd = 0.0;
+        g.input = InputState { up: true, fire: true, ..Default::default() };
+        g.tick(STEP);
+        assert!(g.player.on_ground, "Aiming Up must not trigger Jump");
+        assert!((g.player.y - start_y).abs() < 0.01);
+        let b = g.bullets.last().expect("bullet spawned upward");
+        assert!(b.vx.abs() < 1.0 && b.vy < -250.0, "Expected straight UP shot, got ({}, {})", b.vx, b.vy);
+
+        // 2. Holding Up + Right shoots diagonally Up-Right for all 3 weapons
+        for w in [WeaponKind::Pulse, WeaponKind::Spread, WeaponKind::Laser] {
+            g.bullets.clear();
+            g.player.weapon = w;
+            g.player.fire_cd = 0.0;
+            g.input = InputState { up: true, right: true, fire: true, ..Default::default() };
+            g.tick(STEP);
+            let shot_count = match w {
+                WeaponKind::Spread => 3,
+                _ => 1,
+            };
+            assert!(g.bullets.len() >= shot_count);
+            // Center/main bullet must travel positively right and negatively up at equal diagonal speed
+            let mid = &g.bullets[if w == WeaponKind::Spread { 1 } else { 0 }];
+            assert!(mid.vx > 150.0 && mid.vy < -150.0, "{:?} diagonal up-right failed: ({}, {})", w, mid.vx, mid.vy);
+        }
+
+        // 3. Holding Down + Left fires diagonally Down-Left while staying grounded on T_PLAT
+        g.stage = 3;
+        g.load_stage(3);
+        g.mode = Mode::Playing;
+        g.player.x = g.level.arena_x + 5.0 * TILE_F;
+        g.cam_x = g.level.arena_x;
+        g.player.y = 6.0 * TILE_F - PLAYER_H;
+        g.player.vy = 0.0;
+        g.player.on_ground = true;
+        g.player.weapon = WeaponKind::Laser;
+        g.player.fire_cd = 0.0;
+        g.bullets.clear();
+        g.input = InputState { down: true, left: true, fire: true, ..Default::default() };
+        g.tick(STEP);
+        let lb = g.bullets.last().expect("laser down-left");
+        assert!(lb.vx < -250.0 && lb.vy > 250.0, "Expected diagonal DOWN-LEFT shot, got ({}, {})", lb.vx, lb.vy);
+        assert!(g.player.on_ground, "Running+firing down-left on bridge must keep footing until Down+Jump");
+
+        // 4. Holding Down alone fires straight DOWN in midair
+        g.player.on_ground = false;
+        g.player.vy = -50.0;
+        g.player.fire_cd = 0.0;
+        g.bullets.clear();
+        g.input = InputState { down: true, fire: true, ..Default::default() };
+        g.tick(STEP);
+        let db = g.bullets.last().expect("straight down bullet");
+        assert!(db.vx.abs() < 1.0 && db.vy > 300.0, "Expected straight DOWN shot, got ({}, {})", db.vx, db.vy);
+    }
+}

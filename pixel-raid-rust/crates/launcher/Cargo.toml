@@ -1,0 +1,11 @@
+[package]
+name = "pixel_raid_launcher"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "pixel-raid"
+path = "src/main.rs"
+
+[dependencies]
+pixel_raid_tui = { path = "../tui" }
