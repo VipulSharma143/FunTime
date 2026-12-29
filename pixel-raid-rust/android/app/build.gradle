@@ -2,10 +2,27 @@ plugins {
     id 'com.android.application'
 }
 
+def resolveAndroidSdkDir = {
+    def localProps = rootProject.file('local.properties')
+    if (localProps.exists()) {
+        def props = new Properties()
+        localProps.withInputStream { props.load(it) }
+        def dir = props.getProperty('sdk.dir')
+        if (dir) return new File(dir)
+    }
+    def envHome = System.getenv('ANDROID_HOME')
+    return envHome ? new File(envHome) : null
+}
+
+def sdkDir = resolveAndroidSdkDir()
+def usePreview37 = sdkDir != null &&
+    !new File(sdkDir, 'platforms/android-36').exists() &&
+    new File(sdkDir, 'platforms/android-37.0').exists()
+
 android {
     namespace 'com.pixelraid.game'
-    compileSdk 37
-    buildToolsVersion '37.0.0'
+    compileSdk(usePreview37 ? 37 : 36)
+    buildToolsVersion(usePreview37 ? '37.0.0' : '36.0.0')
 
     defaultConfig {
         applicationId "com.pixelraid.game"

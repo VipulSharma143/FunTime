@@ -303,7 +303,7 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Install Android SDK 37, Build Tools & NDK 27 (preinstalled sdkmanager)
+      - name: Install Android SDK 36, Build Tools & NDK 27 (preinstalled sdkmanager)
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMGR="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
@@ -313,8 +313,8 @@ jobs:
           fi
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.1.12297006" >> "$GITHUB_ENV"
-          yes | "$SDKMGR" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
-          if ! "$SDKMGR" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006" >/tmp/sdk.log 2>&1; then
+          { yes 2>/dev/null || true; } | "$SDKMGR" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          if ! "$SDKMGR" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006" >/tmp/sdk.log 2>&1; then
             echo "::error::Android SDK package installation failed:"
             tr '\r' '\n' < /tmp/sdk.log | grep -vE '^\s*\[[= ]*\]' | tail -n 25 || true
             exit 1
