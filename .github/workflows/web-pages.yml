@@ -1,0 +1,50 @@
+name: Deploy FunTime Web Edition to GitHub Pages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust WASM toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust WASM target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pixel-raid-rust -> target
+
+      - name: Build WASM bundle
+        working-directory: pixel-raid-rust
+        run: |
+          cargo build -p pixel_raid_app --bin pixel-raid-app --target wasm32-unknown-unknown --release
+          cp target/wasm32-unknown-unknown/release/pixel-raid-app.wasm web/pixel_raid_app.wasm
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pixel-raid-rust/web
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

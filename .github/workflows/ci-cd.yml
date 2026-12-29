@@ -1,0 +1,268 @@
+name: FunTime Multi-Platform CI/CD
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Workspace Tests & Legacy TS Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust workspace
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pixel-raid-rust -> target
+
+      - name: Run Rust workspace unit tests
+        working-directory: pixel-raid-rust
+        run: cargo test --workspace
+
+      - name: Setup Node.js for legacy TypeScript project
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: retro-pixel-platformer-game/package-lock.json
+
+      - name: Build original TypeScript/React reference app
+        working-directory: retro-pixel-platformer-game
+        run: |
+          npm ci
+          npm run build
+
+  build-windows:
+    name: Build Windows (GUI + TUI + Launcher)
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust workspace
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pixel-raid-rust -> target
+
+      - name: Build Windows release workspace
+        working-directory: pixel-raid-rust
+        run: cargo build --release --workspace
+
+      - name: Package Windows release zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-win/web, dist-win/scripts | Out-Null
+          Copy-Item pixel-raid-rust/target/release/pixel-raid.exe dist-win/
+          Copy-Item pixel-raid-rust/target/release/pixel-raid-app.exe dist-win/
+          Copy-Item pixel-raid-rust/target/release/pixel-raid-tui.exe dist-win/
+          Copy-Item pixel-raid-rust/web/* dist-win/web/
+          Copy-Item pixel-raid-rust/scripts/*.ps1 dist-win/scripts/
+          Copy-Item README.md dist-win/
+          Compress-Archive -Path dist-win/* -DestinationPath funtime-windows-x86_64.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: funtime-windows-x86_64
+          path: funtime-windows-x86_64.zip
+
+  build-linux:
+    name: Build Linux (GUI + TUI + Launcher)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux audio and X11 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libx11-dev libxi-dev libgl1-mesa-dev libudev-dev pkg-config
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust workspace
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pixel-raid-rust -> target
+
+      - name: Build Linux release workspace
+        working-directory: pixel-raid-rust
+        run: cargo build --release --workspace
+
+      - name: Package Linux tarball
+        run: |
+          mkdir -p dist-linux/web dist-linux/scripts
+          cp pixel-raid-rust/target/release/pixel-raid dist-linux/
+          cp pixel-raid-rust/target/release/pixel-raid-app dist-linux/
+          cp pixel-raid-rust/target/release/pixel-raid-tui dist-linux/
+          cp -r pixel-raid-rust/web/* dist-linux/web/
+          cp pixel-raid-rust/scripts/*.sh dist-linux/scripts/
+          cp README.md dist-linux/
+          tar -czf funtime-linux-x86_64.tar.gz -C dist-linux .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: funtime-linux-x86_64
+          path: funtime-linux-x86_64.tar.gz
+
+  build-macos:
+    name: Build macOS (GUI + TUI + Launcher)
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust workspace
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pixel-raid-rust -> target
+
+      - name: Build macOS release workspace
+        working-directory: pixel-raid-rust
+        run: cargo build --release --workspace
+
+      - name: Package macOS tarball
+        run: |
+          mkdir -p dist-macos/web dist-macos/scripts
+          cp pixel-raid-rust/target/release/pixel-raid dist-macos/
+          cp pixel-raid-rust/target/release/pixel-raid-app dist-macos/
+          cp pixel-raid-rust/target/release/pixel-raid-tui dist-macos/
+          cp -r pixel-raid-rust/web/* dist-macos/web/
+          cp pixel-raid-rust/scripts/*.sh dist-macos/scripts/
+          cp README.md dist-macos/
+          tar -czf funtime-macos.tar.gz -C dist-macos .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: funtime-macos
+          path: funtime-macos.tar.gz
+
+  build-web:
+    name: Build WebAssembly (WASM)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust WASM toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust WASM target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pixel-raid-rust -> target
+
+      - name: Build pixel_raid_app WASM release
+        working-directory: pixel-raid-rust
+        run: |
+          cargo build -p pixel_raid_app --bin pixel-raid-app --target wasm32-unknown-unknown --release
+          cp target/wasm32-unknown-unknown/release/pixel-raid-app.wasm web/pixel_raid_app.wasm
+
+      - name: Package Web WASM bundle
+        working-directory: pixel-raid-rust/web
+        run: zip -r ../../funtime-web-wasm.zip .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: funtime-web-wasm
+          path: funtime-web-wasm.zip
+
+  build-android:
+    name: Build Android APK (ARM64 + ARMv7 + x86_64)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 37, Build Tools & NDK 27
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006"
+
+      - name: Install Rust Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Cache Rust Android artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pixel-raid-rust -> target
+
+      - name: Build Android native NDK libraries
+        working-directory: pixel-raid-rust
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.1.12297006
+        run: |
+          mkdir -p android/app/src/main/jniLibs
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o android/app/src/main/jniLibs build --release --lib -p pixel_raid_app
+          echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
+
+      - name: Setup Gradle 9.4.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.4.1
+
+      - name: Assemble Android Debug APK
+        working-directory: pixel-raid-rust/android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Copy Android APK artifact
+        run: cp pixel-raid-rust/android/app/build/outputs/apk/debug/app-debug.apk funtime-android-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: funtime-android-apk
+          path: funtime-android-debug.apk
+
+  release:
+    name: Publish Multi-Platform GitHub Release
+    needs: [build-windows, build-linux, build-macos, build-web, build-android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
