@@ -83,6 +83,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install Linux audio, X11, and OpenGL libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libx11-dev libxi-dev libgl1-mesa-dev libudev-dev pkg-config
+
       - name: Sync version from CHANGELOG.md
         run: bash pixel-raid-rust/scripts/sync-version.sh
 
