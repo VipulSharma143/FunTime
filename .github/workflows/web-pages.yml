@@ -21,6 +21,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Sync version from CHANGELOG.md
+        run: bash pixel-raid-rust/scripts/sync-version.sh
+
       - name: Install Rust WASM toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -34,7 +37,7 @@ jobs:
       - name: Build WASM bundle
         working-directory: pixel-raid-rust
         run: |
-          cargo build -p pixel_raid_app --bin pixel-raid-app --target wasm32-unknown-unknown --release
+          cargo build -p pixel_raid_app --bin pixel-raid-app --target wasm32-unknown-unknown --release --quiet
           cp target/wasm32-unknown-unknown/release/pixel-raid-app.wasm web/pixel_raid_app.wasm
 
       - name: Setup Pages
