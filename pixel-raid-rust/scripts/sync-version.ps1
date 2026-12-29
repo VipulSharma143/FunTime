@@ -1,0 +1,84 @@
+param(
+    [Parameter(Position = 0)]
+    [string]$Bump = "",
+    [string]$Notes = "Gameplay improvements and fixes.",
+    [switch]$Rebuild
+)
+
+$ErrorActionPreference = "Stop"
+$RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$RustRoot = Split-Path -Parent $PSScriptRoot
+$ChangelogPath = Join-Path $RepoRoot "CHANGELOG.md"
+$CargoTomlPath = Join-Path $RustRoot "Cargo.toml"
+$CargoLockPath = Join-Path $RustRoot "Cargo.lock"
+$GradlePath = Join-Path $RustRoot "android\app\build.gradle"
+
+if (-not (Test-Path $ChangelogPath)) {
+    throw "CHANGELOG.md not found at $ChangelogPath"
+}
+
+$changelog = Get-Content -Raw -Path $ChangelogPath
+
+if ($Bump -ne "") {
+    $cleanVer = $Bump.TrimStart("v", "V")
+    if ($cleanVer -notmatch '^\d+\.\d+\.\d+$') {
+        throw "Version must be semantic X.Y.Z (for example: 0.0.2). Got: $Bump"
+    }
+    if ($changelog -notmatch "(?m)^##\s+\[$([regex]::Escape($cleanVer))\]") {
+        $today = Get-Date -Format "yyyy-MM-dd"
+        $entry = "## [$cleanVer] - $today`r`n### Changed`r`n- $Notes`r`n"
+        if ($changelog -match "(?ms)(^##\s+\[)") {
+            $changelog = $changelog -replace "(?ms)(^##\s+\[)", "$entry`r`n`$1"
+        } else {
+            $changelog = $changelog.TrimEnd() + "`r`n`r`n$entry"
+        }
+        Set-Content -Path $ChangelogPath -Value $changelog -NoNewline -Encoding UTF8
+        Write-Host "Added v$cleanVer ($today) to CHANGELOG.md"
+    } else {
+        Write-Host "CHANGELOG.md already contains [$cleanVer]; syncing it."
+    }
+}
+
+$m = [regex]::Match($changelog, '(?m)^##\s+\[?v?(\d+\.\d+\.\d+)\]?')
+if (-not $m.Success) {
+    throw "Could not find a version heading like '## [0.0.1] - YYYY-MM-DD' in CHANGELOG.md"
+}
+$ver = $m.Groups[1].Value
+$parts = $ver.Split('.')
+$verCode = ([int]$parts[0]) * 10000 + ([int]$parts[1]) * 100 + ([int]$parts[2])
+if ($verCode -lt 1) { $verCode = 1 }
+
+# 1. Sync Cargo.toml [workspace.package] version
+$cargoToml = Get-Content -Raw -Path $CargoTomlPath
+$cargoTomlUpdated = [regex]::Replace(
+    $cargoToml,
+    '(?ms)(\[workspace\.package\]\s+version\s*=\s*")[^"]+(")',
+    "`${1}$ver`${2}"
+)
+Set-Content -Path $CargoTomlPath -Value $cargoTomlUpdated -NoNewline -Encoding UTF8
+
+# 2. Sync android/app/build.gradle versionCode & versionName
+$gradle = Get-Content -Raw -Path $GradlePath
+$gradle = [regex]::Replace($gradle, '(?m)^(\s*versionCode\s+)\d+', "`${1}$verCode")
+$gradle = [regex]::Replace($gradle, '(?m)^(\s*versionName\s+")[^"]+(")', "`${1}$ver`${2}")
+Set-Content -Path $GradlePath -Value $gradle -NoNewline -Encoding UTF8
+
+# 3. Sync local workspace crates inside Cargo.lock (preserves offline builds)
+if (Test-Path $CargoLockPath) {
+    $lock = Get-Content -Raw -Path $CargoLockPath
+    foreach ($pkg in @("pixel_raid_core", "pixel_raid_app", "pixel_raid_tui", "pixel_raid_launcher")) {
+        $pattern = "(?ms)(\[\[package\]\]\s+name\s*=\s*`"$pkg`"\s+version\s*=\s*`")[^`"]+(`")"
+        $lock = [regex]::Replace($lock, $pattern, "`${1}$ver`${2}")
+    }
+    Set-Content -Path $CargoLockPath -Value $lock -NoNewline -Encoding UTF8
+}
+
+Write-Host "Synced FunTime version v$ver (Android versionCode=$verCode) across:"
+Write-Host "  - CHANGELOG.md"
+Write-Host "  - pixel-raid-rust/Cargo.toml & Cargo.lock"
+Write-Host "  - pixel-raid-rust/android/app/build.gradle"
+Write-Host "  - Compiled automatically into Boot Screen, CD Deck, Pixel Raid UI, TUI, and CLI (--version)"
+
+if ($Rebuild) {
+    & (Join-Path $PSScriptRoot "install-cli.ps1")
+}

@@ -12,7 +12,7 @@ pub const DISC: DiscInfo = DiscInfo {
     title: "ASTRO VIPER",
     subtitle: "HYPERGALACTIC WAVE SHOOTER",
     genre: "ARCADE SHMUP",
-    year: "BONUS DISC",
+    year: concat!("v", env!("CARGO_PKG_VERSION")),
     players: "1 PLAYER",
     controls_hint: "WASD/ARROWS: FLY  ·  J/Z/SPACE: FIRE  ·  P: PAUSE  ·  TAB: EJECT",
     summary: "DODGE ALIEN SWARMS, COLLECT TWIN LASERS & DEFEND SECTOR ORION.",

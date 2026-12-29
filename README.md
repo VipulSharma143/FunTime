@@ -127,16 +127,25 @@ pixel-raid --web          # Serve & open WebAssembly build at http://127.0.0.1:4
 
 ---
 
-## Automated CI/CD Pipelines (`.github/workflows/`)
+## Automated Releases, Versioning & CI/CD
 
-Every push or pull request automatically runs [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml):
-1. **`test`** — Runs all Rust workspace tests (`pixel_raid_core` + `pixel_raid_tui`) and checks the original `retro-pixel-platformer-game` Vite/TypeScript build.
-2. **`build-windows`** — Compiles `pixel-raid.exe`, `pixel-raid-app.exe`, `pixel-raid-tui.exe` (`funtime-windows-x86_64.zip`).
-3. **`build-linux`** — Compiles Linux binaries with ALSA/X11/OpenGL support (`funtime-linux-x86_64.tar.gz`).
-4. **`build-macos`** — Compiles macOS binaries (`funtime-macos.tar.gz`).
-5. **`build-web`** — Compiles `wasm32-unknown-unknown` bundle (`funtime-web-wasm.zip`), plus optional GitHub Pages deployment in [`.github/workflows/web-pages.yml`](.github/workflows/web-pages.yml).
-6. **`build-android`** — Cross-compiles `arm64-v8a`, `armeabi-v7a`, and `x86_64` via `cargo-ndk` and assembles `funtime-android-debug.apk` with Gradle 9.4.1 / AGP 9.2.1.
-7. **`release`** — On version tags (`git tag v1.0.0 && git push --tags`), publishes all 5 platform bundles directly to **GitHub Releases**.
+See [CHANGELOG.md](CHANGELOG.md) for user-friendly release notes (starting with **`v0.0.1`**).
+
+- **Sync Version Everywhere:** Update [CHANGELOG.md](CHANGELOG.md) or run the version sync script so the version automatically appears on the Boot Screen, CD Player Deck, Pixel Raid Title, Terminal TUI, CLI (`pixel-raid --version`), and Android APK:
+  ```powershell
+  # Windows (reads CHANGELOG.md, or pass 0.0.2 to bump + sync)
+  .\pixel-raid-rust\scripts\sync-version.ps1
+  .\pixel-raid-rust\scripts\sync-version.ps1 0.0.2 -Notes "Added co-op mode and new stage."
+  ```
+  ```bash
+  # Linux / macOS
+  ./pixel-raid-rust/scripts/sync-version.sh
+  ./pixel-raid-rust/scripts/sync-version.sh 0.0.2 "Added co-op mode and new stage."
+  ```
+- **Smart Release Gate ([`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)):**
+  - Committing code on an **already-released version** (e.g., staying on `0.0.1`) runs tests without overwriting the existing release or rebuilding setup packages.
+  - Bumping `CHANGELOG.md` to a **new version** (e.g., `0.0.2`) and pushing to `main` automatically builds all setups (**Windows**, **Linux**, **macOS**, **Web WASM**, **Android APK**, and **Terminal TUI/CLI**), creates tag `v0.0.2`, and publishes a new **GitHub Release** with notes straight from `CHANGELOG.md`!
+- **Optional Web Hosting ([`.github/workflows/web-pages.yml`](.github/workflows/web-pages.yml)):** Deploys the WASM web build to **GitHub Pages**.
 
 ---
 

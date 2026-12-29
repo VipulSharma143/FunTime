@@ -13,7 +13,7 @@ fn current_seed() -> u64 {
 
 pub fn window_conf() -> Conf {
     Conf {
-        window_title: "PIXEL-CD SYSTEM — Retro Arcade & Pixel Raid".to_owned(),
+        window_title: format!("FUNTIME v{} — Retro Multi-Game CD Emulator", env!("CARGO_PKG_VERSION")),
         window_width: (VIEW_W * 2) as i32,
         window_height: (VIEW_H * 2) as i32,
         window_resizable: true,

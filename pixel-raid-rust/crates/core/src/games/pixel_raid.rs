@@ -10,7 +10,7 @@ pub const DISC: DiscInfo = DiscInfo {
     title: "PIXEL RAID",
     subtitle: "CONTRA-STYLE RUN & GUN",
     genre: "ACTION PLATFORMER",
-    year: "REV 2.0",
+    year: concat!("v", env!("CARGO_PKG_VERSION")),
     players: "1 PLAYER",
     controls_hint: "A/D: RUN  ·  W/S/↑/↓: 8-WAY AIM  ·  SPACE: JUMP  ·  J/Z: FIRE",
     summary: "MULTI-TIER BRIDGES, STACKED CATWALKS, POWER PODS & BOSS ARENAS.",

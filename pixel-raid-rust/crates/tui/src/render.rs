@@ -142,7 +142,8 @@ impl HalfBlockRenderer {
             let status_row = term_h.max(1);
             let auto_tag = if auto_fire { "ON " } else { "OFF" };
             let bar = format!(
-                " PIXEL-CD | [A/D/W/S] AIM/MOVE  [SPACE] JUMP  [J/Z] FIRE  [C] AUTO:{}  [TAB] CD DECK  [P] PAUSE  [Q] QUIT",
+                " FUNTIME v{} | [A/D/W/S] AIM/MOVE  [SPACE] JUMP  [J/Z] FIRE  [C] AUTO:{}  [TAB] CD  [Q] QUIT",
+                env!("CARGO_PKG_VERSION"),
                 auto_tag
             );
             let trimmed: String = bar.chars().take(term_w as usize).collect();

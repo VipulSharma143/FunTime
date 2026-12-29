@@ -5,13 +5,15 @@ use std::process::Command;
 
 fn print_help() {
     println!(
-        "PIXEL RAID — Pure Rust Cross-Platform Arcade Game\n\n\
+        "FUNTIME v{} — Pure Rust Multi-Game CD Console & Arcade Emulator\n\n\
          USAGE:\n  \
            pixel-raid                Launch native Desktop GUI app (Windows / Linux)\n  \
            pixel-raid --terminal     Play right inside this terminal (24-bit RGB TUI)\n  \
            pixel-raid --web          Serve & open the Web WASM version in browser\n  \
            pixel-raid --no-audio     Combine with --terminal to disable audio\n  \
-           pixel-raid --help         Show this help\n"
+           pixel-raid --version      Print current FunTime version\n  \
+           pixel-raid --help         Show this help\n",
+        env!("CARGO_PKG_VERSION")
     );
 }
 
@@ -122,6 +124,10 @@ fn serve_web(web_dir: &Path) -> std::io::Result<()> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--version" || a == "-V" || a == "-v") {
+        println!("FunTime v{}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print_help();
         return;

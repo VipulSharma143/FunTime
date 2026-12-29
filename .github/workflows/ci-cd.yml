@@ -12,11 +12,79 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  version-gate:
+    name: Check CHANGELOG Version Gate
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      should_build: ${{ steps.ver.outputs.should_build }}
+      should_release: ${{ steps.ver.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Parse CHANGELOG.md and determine release gate
+        id: ver
+        run: |
+          VERSION="$(grep -m1 -oE '^##[[:space:]]+\[?v?[0-9]+\.[0-9]+\.[0-9]+\]?' CHANGELOG.md | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
+          if [[ -z "$VERSION" ]]; then
+            echo "Could not detect version heading in CHANGELOG.md" >&2
+            exit 1
+          fi
+          echo "Detected CHANGELOG version: v$VERSION"
+
+          # Extract player release notes for top version
+          awk '
+            /^##[[:space:]]+\[/ {
+              if (found) exit
+              found=1
+              next
+            }
+            found { print }
+          ' CHANGELOG.md > release_notes.md
+
+          TAG_EXISTS="$(git ls-remote --tags origin "refs/tags/v${VERSION}" || true)"
+          if [[ -z "$TAG_EXISTS" ]]; then
+            NEW_VER=true
+            echo "Tag v${VERSION} does not exist yet -> new release build enabled!"
+          else
+            NEW_VER=false
+            echo "Tag v${VERSION} already exists -> skipping release setups for same-version commit."
+          fi
+
+          if [[ "$NEW_VER" == "true" || "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            SHOULD_BUILD=true
+          else
+            SHOULD_BUILD=false
+          fi
+
+          if [[ "${{ github.ref }}" == "refs/heads/main" && "$NEW_VER" == "true" ]]; then
+            SHOULD_RELEASE=true
+          elif [[ "${{ startsWith(github.ref, 'refs/tags/v') }}" == "true" ]]; then
+            SHOULD_RELEASE=true
+          else
+            SHOULD_RELEASE=false
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
+          echo "should_release=$SHOULD_RELEASE" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.ver.outputs.should_release == 'true'
+        with:
+          name: release-notes
+          path: release_notes.md
+
   test:
     name: Workspace Tests & Legacy TS Check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Sync version from CHANGELOG.md
+        run: bash pixel-raid-rust/scripts/sync-version.sh
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -44,11 +112,16 @@ jobs:
           npm run build
 
   build-windows:
-    name: Build Windows (GUI + TUI + Launcher)
-    needs: test
+    name: Build Windows Setup (GUI + TUI + CLI)
+    needs: [version-gate, test]
+    if: needs.version-gate.outputs.should_build == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Sync version from CHANGELOG.md
+        shell: pwsh
+        run: ./pixel-raid-rust/scripts/sync-version.ps1
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -62,29 +135,34 @@ jobs:
         working-directory: pixel-raid-rust
         run: cargo build --release --workspace
 
-      - name: Package Windows release zip
+      - name: Package Windows release bundle
         shell: pwsh
         run: |
+          $v = "${{ needs.version-gate.outputs.version }}"
           New-Item -ItemType Directory -Force -Path dist-win/web, dist-win/scripts | Out-Null
           Copy-Item pixel-raid-rust/target/release/pixel-raid.exe dist-win/
           Copy-Item pixel-raid-rust/target/release/pixel-raid-app.exe dist-win/
           Copy-Item pixel-raid-rust/target/release/pixel-raid-tui.exe dist-win/
           Copy-Item pixel-raid-rust/web/* dist-win/web/
           Copy-Item pixel-raid-rust/scripts/*.ps1 dist-win/scripts/
-          Copy-Item README.md dist-win/
-          Compress-Archive -Path dist-win/* -DestinationPath funtime-windows-x86_64.zip -Force
+          Copy-Item README.md, CHANGELOG.md dist-win/
+          Compress-Archive -Path dist-win/* -DestinationPath "funtime-v$v-windows-x86_64.zip" -Force
 
       - uses: actions/upload-artifact@v4
         with:
           name: funtime-windows-x86_64
-          path: funtime-windows-x86_64.zip
+          path: funtime-v*-windows-x86_64.zip
 
   build-linux:
-    name: Build Linux (GUI + TUI + Launcher)
-    needs: test
+    name: Build Linux Setup (GUI + TUI + CLI)
+    needs: [version-gate, test]
+    if: needs.version-gate.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Sync version from CHANGELOG.md
+        run: bash pixel-raid-rust/scripts/sync-version.sh
 
       - name: Install Linux audio and X11 dependencies
         run: |
@@ -105,26 +183,31 @@ jobs:
 
       - name: Package Linux tarball
         run: |
+          V="${{ needs.version-gate.outputs.version }}"
           mkdir -p dist-linux/web dist-linux/scripts
           cp pixel-raid-rust/target/release/pixel-raid dist-linux/
           cp pixel-raid-rust/target/release/pixel-raid-app dist-linux/
           cp pixel-raid-rust/target/release/pixel-raid-tui dist-linux/
           cp -r pixel-raid-rust/web/* dist-linux/web/
           cp pixel-raid-rust/scripts/*.sh dist-linux/scripts/
-          cp README.md dist-linux/
-          tar -czf funtime-linux-x86_64.tar.gz -C dist-linux .
+          cp README.md CHANGELOG.md dist-linux/
+          tar -czf "funtime-v${V}-linux-x86_64.tar.gz" -C dist-linux .
 
       - uses: actions/upload-artifact@v4
         with:
           name: funtime-linux-x86_64
-          path: funtime-linux-x86_64.tar.gz
+          path: funtime-v*-linux-x86_64.tar.gz
 
   build-macos:
-    name: Build macOS (GUI + TUI + Launcher)
-    needs: test
+    name: Build macOS Setup (GUI + TUI + CLI)
+    needs: [version-gate, test]
+    if: needs.version-gate.outputs.should_build == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Sync version from CHANGELOG.md
+        run: bash pixel-raid-rust/scripts/sync-version.sh
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -140,26 +223,31 @@ jobs:
 
       - name: Package macOS tarball
         run: |
+          V="${{ needs.version-gate.outputs.version }}"
           mkdir -p dist-macos/web dist-macos/scripts
           cp pixel-raid-rust/target/release/pixel-raid dist-macos/
           cp pixel-raid-rust/target/release/pixel-raid-app dist-macos/
           cp pixel-raid-rust/target/release/pixel-raid-tui dist-macos/
           cp -r pixel-raid-rust/web/* dist-macos/web/
           cp pixel-raid-rust/scripts/*.sh dist-macos/scripts/
-          cp README.md dist-macos/
-          tar -czf funtime-macos.tar.gz -C dist-macos .
+          cp README.md CHANGELOG.md dist-macos/
+          tar -czf "funtime-v${V}-macos.tar.gz" -C dist-macos .
 
       - uses: actions/upload-artifact@v4
         with:
           name: funtime-macos
-          path: funtime-macos.tar.gz
+          path: funtime-v*-macos.tar.gz
 
   build-web:
-    name: Build WebAssembly (WASM)
-    needs: test
+    name: Build WebAssembly Setup
+    needs: [version-gate, test]
+    if: needs.version-gate.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Sync version from CHANGELOG.md
+        run: bash pixel-raid-rust/scripts/sync-version.sh
 
       - name: Install Rust WASM toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -179,19 +267,23 @@ jobs:
 
       - name: Package Web WASM bundle
         working-directory: pixel-raid-rust/web
-        run: zip -r ../../funtime-web-wasm.zip .
+        run: zip -r "../../funtime-v${{ needs.version-gate.outputs.version }}-web-wasm.zip" .
 
       - uses: actions/upload-artifact@v4
         with:
           name: funtime-web-wasm
-          path: funtime-web-wasm.zip
+          path: funtime-v*-web-wasm.zip
 
   build-android:
-    name: Build Android APK (ARM64 + ARMv7 + x86_64)
-    needs: test
+    name: Build Android APK Setup
+    needs: [version-gate, test]
+    if: needs.version-gate.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Sync version from CHANGELOG.md
+        run: bash pixel-raid-rust/scripts/sync-version.sh
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -241,17 +333,17 @@ jobs:
         run: gradle assembleDebug --no-daemon
 
       - name: Copy Android APK artifact
-        run: cp pixel-raid-rust/android/app/build/outputs/apk/debug/app-debug.apk funtime-android-debug.apk
+        run: cp pixel-raid-rust/android/app/build/outputs/apk/debug/app-debug.apk "funtime-v${{ needs.version-gate.outputs.version }}-android.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: funtime-android-apk
-          path: funtime-android-debug.apk
+          path: funtime-v*-android.apk
 
   release:
-    name: Publish Multi-Platform GitHub Release
-    needs: [build-windows, build-linux, build-macos, build-web, build-android]
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Publish FunTime GitHub Release
+    needs: [version-gate, build-windows, build-linux, build-macos, build-web, build-android]
+    if: needs.version-gate.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -259,10 +351,18 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: release-assets
-          merge-multiple: true
 
-      - name: Create GitHub Release
+      - name: Collect setup packages & release notes
+        run: |
+          mkdir -p publish
+          find release-assets -type f ! -name 'release_notes.md' -exec mv {} publish/ \;
+          ls -lh publish/
+
+      - name: Create GitHub Release for v${{ needs.version-gate.outputs.version }}
         uses: softprops/action-gh-release@v2
         with:
-          files: release-assets/*
-          generate_release_notes: true
+          tag_name: v${{ needs.version-gate.outputs.version }}
+          name: FunTime v${{ needs.version-gate.outputs.version }}
+          body_path: release-assets/release-notes/release_notes.md
+          files: publish/*
+          make_latest: true

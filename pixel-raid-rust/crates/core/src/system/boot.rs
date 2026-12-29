@@ -95,8 +95,9 @@ impl BootScreen {
             self.elapsed,
         );
 
-        fb.draw_text_centered_outlined("PIXEL-CD", cx, 108, 3, 0xFFFFE45C, 0xFF1E3A8A);
-        fb.draw_text_centered("MULTI-DISC ARCADE SYSTEM  ·  BIOS v1.0", cx, 138, 1, 0xFF67E8F9);
+        fb.draw_text_centered_outlined("FUNTIME", cx, 108, 3, 0xFFFFE45C, 0xFFD13A2A);
+        let subtitle = format!("PIXEL-CD MULTI-GAME SYSTEM  ·  v{}", crate::APP_VERSION);
+        fb.draw_text_centered(&subtitle, cx, 138, 1, 0xFF67E8F9);
 
         // Animated hardware POST checks
         let checks = [

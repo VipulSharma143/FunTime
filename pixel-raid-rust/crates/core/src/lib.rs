@@ -15,6 +15,7 @@ pub mod types;
 
 pub use arcade::{ArcadeGame, DiscInfo, Hotkey, NavKey};
 pub use constants::{STEP, VIEW_H, VIEW_W};
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub use engine::Game;
 pub use games::{DiscEntry, GAME_CATALOG};
 pub use renderer::{HitButton, SoftwareRenderer, UiAction};

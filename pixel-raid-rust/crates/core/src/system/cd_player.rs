@@ -76,10 +76,10 @@ impl CdPlayerUi {
         // Top bezel header
         fb.fill_rect(0, 0, VIEW_W as i32, 24, DECK_PANEL);
         fb.fill_rect(0, 24, VIEW_W as i32, 1, disc.trim_color);
-        fb.draw_text("PIXEL-CD PLAYER", 10, 8, 1, 0xFF67E8F9);
+        fb.draw_text(&format!("FUNTIME CD v{}", crate::APP_VERSION), 10, 8, 1, 0xFF67E8F9);
         fb.draw_text(
             &format!("DISC {:02}/{:02}", self.selected + 1, GAME_CATALOG.len()),
-            124,
+            132,
             8,
             1,
             0xFFFDE047,
