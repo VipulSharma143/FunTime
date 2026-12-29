@@ -15,6 +15,10 @@ $GradlePath = Join-Path $RustRoot "android\app\build.gradle"
 
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
+function Read-Utf8([string]$Path) {
+    [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+}
+
 function Write-Utf8NoBom([string]$Path, [string]$Text) {
     [System.IO.File]::WriteAllText($Path, $Text, $utf8NoBom)
 }
@@ -23,7 +27,7 @@ if (-not (Test-Path $ChangelogPath)) {
     throw "CHANGELOG.md not found at $ChangelogPath"
 }
 
-$changelog = Get-Content -Raw -Path $ChangelogPath
+$changelog = Read-Utf8 $ChangelogPath
 
 if ($Bump -ne "") {
     $cleanVer = $Bump.TrimStart("v", "V")
@@ -58,7 +62,7 @@ if ($verCode -lt 1) { $verCode = 1 }
 Write-Utf8NoBom $ChangelogPath $changelog
 
 # 1. Sync Cargo.toml [workspace.package] version
-$cargoToml = Get-Content -Raw -Path $CargoTomlPath
+$cargoToml = Read-Utf8 $CargoTomlPath
 $cargoTomlUpdated = [regex]::Replace(
     $cargoToml,
     '(?ms)(\[workspace\.package\]\s+version\s*=\s*")[^"]+(")',
@@ -67,14 +71,14 @@ $cargoTomlUpdated = [regex]::Replace(
 Write-Utf8NoBom $CargoTomlPath $cargoTomlUpdated
 
 # 2. Sync android/app/build.gradle versionCode & versionName
-$gradle = Get-Content -Raw -Path $GradlePath
+$gradle = Read-Utf8 $GradlePath
 $gradle = [regex]::Replace($gradle, '(?m)^(\s*versionCode\s+)\d+', "`${1}$verCode")
 $gradle = [regex]::Replace($gradle, '(?m)^(\s*versionName\s+")[^"]+(")', "`${1}$ver`${2}")
 Write-Utf8NoBom $GradlePath $gradle
 
 # 3. Sync local workspace crates inside Cargo.lock (preserves offline builds)
 if (Test-Path $CargoLockPath) {
-    $lock = Get-Content -Raw -Path $CargoLockPath
+    $lock = Read-Utf8 $CargoLockPath
     foreach ($pkg in @("pixel_raid_core", "pixel_raid_app", "pixel_raid_tui", "pixel_raid_launcher")) {
         $pattern = "(?ms)(\[\[package\]\]\s+name\s*=\s*`"$pkg`"\s+version\s*=\s*`")[^`"]+(`")"
         $lock = [regex]::Replace($lock, $pattern, "`${1}$ver`${2}")
