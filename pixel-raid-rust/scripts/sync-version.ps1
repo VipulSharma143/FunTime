@@ -13,6 +13,12 @@ $CargoTomlPath = Join-Path $RustRoot "Cargo.toml"
 $CargoLockPath = Join-Path $RustRoot "Cargo.lock"
 $GradlePath = Join-Path $RustRoot "android\app\build.gradle"
 
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+
+function Write-Utf8NoBom([string]$Path, [string]$Text) {
+    [System.IO.File]::WriteAllText($Path, $Text, $utf8NoBom)
+}
+
 if (-not (Test-Path $ChangelogPath)) {
     throw "CHANGELOG.md not found at $ChangelogPath"
 }
@@ -32,7 +38,7 @@ if ($Bump -ne "") {
         } else {
             $changelog = $changelog.TrimEnd() + "`r`n`r`n$entry"
         }
-        Set-Content -Path $ChangelogPath -Value $changelog -NoNewline -Encoding UTF8
+        Write-Utf8NoBom $ChangelogPath $changelog
         Write-Host "Added v$cleanVer ($today) to CHANGELOG.md"
     } else {
         Write-Host "CHANGELOG.md already contains [$cleanVer]; syncing it."
@@ -48,6 +54,9 @@ $parts = $ver.Split('.')
 $verCode = ([int]$parts[0]) * 10000 + ([int]$parts[1]) * 100 + ([int]$parts[2])
 if ($verCode -lt 1) { $verCode = 1 }
 
+# Rewrite CHANGELOG without BOM if present
+Write-Utf8NoBom $ChangelogPath $changelog
+
 # 1. Sync Cargo.toml [workspace.package] version
 $cargoToml = Get-Content -Raw -Path $CargoTomlPath
 $cargoTomlUpdated = [regex]::Replace(
@@ -55,13 +64,13 @@ $cargoTomlUpdated = [regex]::Replace(
     '(?ms)(\[workspace\.package\]\s+version\s*=\s*")[^"]+(")',
     "`${1}$ver`${2}"
 )
-Set-Content -Path $CargoTomlPath -Value $cargoTomlUpdated -NoNewline -Encoding UTF8
+Write-Utf8NoBom $CargoTomlPath $cargoTomlUpdated
 
 # 2. Sync android/app/build.gradle versionCode & versionName
 $gradle = Get-Content -Raw -Path $GradlePath
 $gradle = [regex]::Replace($gradle, '(?m)^(\s*versionCode\s+)\d+', "`${1}$verCode")
 $gradle = [regex]::Replace($gradle, '(?m)^(\s*versionName\s+")[^"]+(")', "`${1}$ver`${2}")
-Set-Content -Path $GradlePath -Value $gradle -NoNewline -Encoding UTF8
+Write-Utf8NoBom $GradlePath $gradle
 
 # 3. Sync local workspace crates inside Cargo.lock (preserves offline builds)
 if (Test-Path $CargoLockPath) {
@@ -70,7 +79,7 @@ if (Test-Path $CargoLockPath) {
         $pattern = "(?ms)(\[\[package\]\]\s+name\s*=\s*`"$pkg`"\s+version\s*=\s*`")[^`"]+(`")"
         $lock = [regex]::Replace($lock, $pattern, "`${1}$ver`${2}")
     }
-    Set-Content -Path $CargoLockPath -Value $lock -NoNewline -Encoding UTF8
+    Write-Utf8NoBom $CargoLockPath $lock
 }
 
 Write-Host "Synced FunTime version v$ver (Android versionCode=$verCode) across:"
