@@ -210,46 +210,6 @@ jobs:
           name: funtime-linux-x86_64
           path: funtime-v*-linux-x86_64.tar.gz
 
-  build-macos:
-    name: Build macOS Setup (GUI + TUI + CLI)
-    needs: [version-gate, test]
-    if: needs.version-gate.outputs.should_build == 'true'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Sync version from CHANGELOG.md
-        run: bash pixel-raid-rust/scripts/sync-version.sh
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust workspace
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: pixel-raid-rust -> target
-
-      - name: Build macOS release workspace
-        working-directory: pixel-raid-rust
-        run: cargo build --release --workspace --quiet
-
-      - name: Package macOS tarball
-        run: |
-          V="${{ needs.version-gate.outputs.version }}"
-          mkdir -p dist-macos/web dist-macos/scripts
-          cp pixel-raid-rust/target/release/pixel-raid dist-macos/
-          cp pixel-raid-rust/target/release/pixel-raid-app dist-macos/
-          cp pixel-raid-rust/target/release/pixel-raid-tui dist-macos/
-          cp -r pixel-raid-rust/web/* dist-macos/web/
-          cp pixel-raid-rust/scripts/*.sh dist-macos/scripts/
-          cp README.md CHANGELOG.md dist-macos/
-          tar -czf "funtime-v${V}-macos.tar.gz" -C dist-macos .
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: funtime-macos
-          path: funtime-v*-macos.tar.gz
-
   build-web:
     name: Build WebAssembly Setup
     needs: [version-gate, test]
@@ -366,7 +326,7 @@ jobs:
 
   release:
     name: Publish FunTime GitHub Release
-    needs: [version-gate, build-windows, build-linux, build-macos, build-web, build-android]
+    needs: [version-gate, build-windows, build-linux, build-web, build-android]
     if: needs.version-gate.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:

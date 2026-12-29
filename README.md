@@ -7,11 +7,11 @@
 [![CI/CD Pipeline](https://github.com/VipulSharma143/FunTime/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/VipulSharma143/FunTime/actions/workflows/ci-cd.yml)
 ![Engine](https://img.shields.io/badge/Engine-Pure_Rust-e8453c?style=for-the-badge&logo=rust&logoColor=white)
 ![Player Mode](https://img.shields.io/badge/Mode-1P_Now_·_Multiplayer_Soon-4de2ff?style=for-the-badge&labelColor=0e0b1c)
-![Platforms](https://img.shields.io/badge/Platforms-Win_·_Linux_·_macOS_·_Android_·_Web_·_TUI-ffe45c?style=for-the-badge&labelColor=0e0b1c)
+![Platforms](https://img.shields.io/badge/Platforms-Win_·_Linux_·_Android_·_Web_·_TUI-ffe45c?style=for-the-badge&labelColor=0e0b1c)
 
 **FunTime** is a pure-Rust retro **CD / Cartridge Arcade Emulator (`PIXEL-CD SYSTEM v1.0`)** built around a custom `480x270` software rasterizer, procedural FM/chiptune audio synthesizer, spinning CD launcher deck, and pluggable multi-game architecture.
 
-**Single-Player playable today across 6 platforms · Local Co-Op / Versus & Netplay Multiplayer planned next!**
+**Single-Player playable today across 5 platforms · Local Co-Op / Versus & Netplay Multiplayer planned next!**
 
 </div>
 
@@ -60,7 +60,6 @@ Every game implements the [`ArcadeGame`](pixel-raid-rust/crates/core/src/arcade.
 | :--- | :--- | :--- | :--- |
 | **Windows** | `pixel-raid.exe` / `pixel-raid-app.exe` (Desktop GUI) | Ready (1-Player) | Local Shared-Keyboard Co-Op + LAN/Netplay Planned |
 | **Linux** | `pixel-raid` / `pixel-raid-app` (X11/OpenGL/ALSA) | Ready (1-Player) | Local Co-Op + LAN/Netplay Planned |
-| **macOS** | Native macOS Binary (built via CI/Cargo) | Ready (1-Player) | Local Co-Op + LAN/Netplay Planned |
 | **Android** | Signed/Debug `.apk` (`arm64-v8a`, `armeabi-v7a`, `x86_64`) | Ready (1-Player + Touch D-Pad) | Bluetooth Gamepad + Wi-Fi Co-Op Planned |
 | **Web (WASM)** | `wasm32-unknown-unknown` + HTML5 Canvas | Ready (1-Player in Browser) | WebRTC Peer-to-Peer Co-Op Planned |
 | **Terminal TUI** | `pixel-raid --terminal` (`24-bit` RGB ANSI half-blocks) | Ready (1-Player over CLI/SSH) | Turn/Relay Lobby Planned |
@@ -123,7 +122,7 @@ pixel-raid --web          # Serve & open WebAssembly build at http://127.0.0.1:4
 **FunTime** is designed as a modular multi-game console host so adding your next game takes 3 steps:
 1. Create `pixel-raid-rust/crates/core/src/games/my_game.rs` implementing [`ArcadeGame`](pixel-raid-rust/crates/core/src/arcade.rs).
 2. Define `pub const DISC: DiscInfo` (disc colors, title, genre, summary) and `pub fn create(seed: u64, save: &SaveData) -> Box<dyn ArcadeGame>`.
-3. Register `DiscEntry` in [`GAME_CATALOG`](pixel-raid-rust/crates/core/src/games/mod.rs) — your game automatically appears as a new spinning disc in the **CD Player Deck** and runs identically on **Windows, Linux, macOS, Android, Web, and Terminal TUI**!
+3. Register `DiscEntry` in [`GAME_CATALOG`](pixel-raid-rust/crates/core/src/games/mod.rs) — your game automatically appears as a new spinning disc in the **CD Player Deck** and runs identically on **Windows, Linux, Android, Web, and Terminal TUI**!
 
 ---
 
@@ -144,7 +143,7 @@ See [CHANGELOG.md](CHANGELOG.md) for user-friendly release notes (starting with 
   ```
 - **Smart Release Gate ([`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)):**
   - Committing code on an **already-released version** (e.g., staying on `0.0.1`) runs tests without overwriting the existing release or rebuilding setup packages.
-  - Bumping `CHANGELOG.md` to a **new version** (e.g., `0.0.2`) and pushing to `main` automatically builds all setups (**Windows**, **Linux**, **macOS**, **Web WASM**, **Android APK**, and **Terminal TUI/CLI**), creates tag `v0.0.2`, and publishes a new **GitHub Release** with notes straight from `CHANGELOG.md`!
+  - Bumping `CHANGELOG.md` to a **new version** (e.g., `0.0.2`) and pushing to `main` automatically builds all setups (**Windows**, **Linux**, **Web WASM**, **Android APK**, and **Terminal TUI/CLI**), creates tag `v0.0.2`, and publishes a new **GitHub Release** with notes straight from `CHANGELOG.md`!
 - **Optional Web Hosting ([`.github/workflows/web-pages.yml`](.github/workflows/web-pages.yml)):** Deploys the WASM web build to **GitHub Pages**.
 
 ---
