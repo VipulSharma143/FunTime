@@ -261,7 +261,7 @@ pub fn cmd_update(dirs: &AppDirs, force: bool) -> Result<(), String> {
     let pkg_dest = dirs.cache_downloads_dir.join(&asset.filename);
     println!("Downloading {}...", asset.filename);
     download_and_verify_asset(&asset.url, &asset.sha256, &pkg_dest)?;
-    println!("SHA-256 verified: {}", asset.sha256);
+    println!("Verified installer integrity.");
 
     dirs.clean_tmp();
     match asset.format.as_str() {

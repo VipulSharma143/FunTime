@@ -133,7 +133,7 @@ if ($NeedInstall) {
             Exit-FuntimeError "SHA-256 mismatch for $($Asset.filename)! Expected $ExpectedSha, got $ActualSha."
         }
     }
-    Write-Host "Verified SHA-256: $ExpectedSha"
+    Write-Host "Verified installer integrity."
 
     $RunningGui = Get-Process -Name "Funtime" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $GuiExe }
     if ($RunningGui) {

@@ -232,7 +232,7 @@ if [[ "$NEED_INSTALL" -eq 1 ]]; then
       die "SHA-256 verification failed for ${ASSET_FILENAME}! Expected ${ASSET_SHA256}, got ${ACTUAL_SHA}."
     fi
   fi
-  echo "Verified SHA-256: $ASSET_SHA256"
+  echo "Verified installer integrity."
 
   STAGE_DIR="$TMP_DIR/stage"
   rm -rf "$STAGE_DIR"
