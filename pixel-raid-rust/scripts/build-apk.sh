@@ -50,9 +50,15 @@ if [ -z "$GRADLE_BIN" ] && [ -f "/c/Gradle/gradle-9.2.1/bin/gradle.bat" ]; then
   GRADLE_BIN="/c/Gradle/gradle-9.2.1/bin/gradle.bat"
 fi
 
-(cd "$ROOT_DIR/android" && "$GRADLE_BIN" assembleDebug)
-
+BUILD_TASK="assembleDebug"
 APK_PATH="$ROOT_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
+if [ -n "${FUNTIME_KEYSTORE_PATH:-}" ] && [ -f "${FUNTIME_KEYSTORE_PATH:-}" ]; then
+  BUILD_TASK="assembleRelease"
+  APK_PATH="$ROOT_DIR/android/app/build/outputs/apk/release/app-release.apk"
+fi
+
+(cd "$ROOT_DIR/android" && "$GRADLE_BIN" "$BUILD_TASK")
+
 echo "APK built successfully: $APK_PATH"
 
 if [ "${1:-}" = "--install" ] || [ "${2:-}" = "--install" ]; then

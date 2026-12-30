@@ -1,52 +1,98 @@
 <div align="center">
 
-<img src="assets/funtime-banner.gif" alt="FunTime Pixel Emulator Banner" width="840" style="image-rendering: pixelated;" />
+<img src="assets/funtime-banner.gif" alt="Funtime Pixel Emulator Banner" width="840" style="image-rendering: pixelated;" />
 
-# FUNTIME — Retro Multi-Game CD Console Emulator
+# Funtime
 
 [![CI/CD Pipeline](https://github.com/VipulSharma143/FunTime/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/VipulSharma143/FunTime/actions/workflows/ci-cd.yml)
 ![Engine](https://img.shields.io/badge/Engine-Pure_Rust-e8453c?style=for-the-badge&logo=rust&logoColor=white)
-![Player Mode](https://img.shields.io/badge/Mode-1P_Now_·_Multiplayer_Soon-4de2ff?style=for-the-badge&labelColor=0e0b1c)
-![Platforms](https://img.shields.io/badge/Platforms-Win_·_Linux_·_Android_·_Web_·_TUI-ffe45c?style=for-the-badge&labelColor=0e0b1c)
+![Player Mode](https://img.shields.io/badge/Mode-1P_Now_·_Multiplayer_Planned-4de2ff?style=for-the-badge&labelColor=0e0b1c)
+![Platforms](https://img.shields.io/badge/Platforms-Windows_·_macOS_·_Linux_·_Android-ffe45c?style=for-the-badge&labelColor=0e0b1c)
 
-**FunTime** is a pure-Rust retro **CD / Cartridge Arcade Emulator (`PIXEL-CD SYSTEM v1.0`)** built around a custom `480x270` software rasterizer, procedural FM/chiptune audio synthesizer, spinning CD launcher deck, and pluggable multi-game architecture.
+**Funtime** is a pure-Rust retro **Multi-Game CD Arcade Emulator** built around a custom `480x270` software rasterizer, procedural FM/chiptune audio synthesizer, interactive spinning CD launcher deck, and pluggable arcade game catalog.
 
-**Single-Player playable today across 5 platforms · Local Co-Op / Versus & Netplay Multiplayer planned next!**
+**Normal users do not need Rust, Cargo, Node.js, Git, or compilers.** Download a precompiled installer or run a single terminal command to launch Funtime immediately.
 
 </div>
+
+---
+
+## Install & Play (End Users)
+
+### Option 1: One-Command Terminal Launcher (Downloads Precompiled Binaries)
+
+Detects your OS and CPU architecture automatically, fetches the latest verified release from [GitHub Releases](https://github.com/VipulSharma143/FunTime/releases), checks the **SHA-256 checksum**, installs user-locally without admin/sudo, and launches **Funtime**:
+
+**Windows (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/VipulSharma143/FunTime/main/scripts/install.ps1 | iex
+```
+
+**macOS & Linux (Terminal):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/VipulSharma143/FunTime/main/scripts/install.sh | bash
+```
+
+### Option 2: Download Native Installers & Packages
+
+Download precompiled packages directly from **[GitHub Releases](https://github.com/VipulSharma143/FunTime/releases)**:
+
+| Platform | Architecture | Packages | Notes |
+| :--- | :--- | :--- | :--- |
+| **Windows** | `x64` | `Funtime-Windows-x64-Setup.exe`<br>`Funtime-Windows-x64-Portable.zip` | Native installer creates Start Menu & Desktop shortcuts and registers `funtime` CLI + Add/Remove Programs uninstaller. Portable ZIP runs without installation. |
+| **macOS** | Apple Silicon (`arm64`)<br>Intel (`x64`) | `Funtime-macOS-AppleSilicon.dmg` (`-Portable.tar.gz`)<br>`Funtime-macOS-Intel.dmg` (`-Portable.tar.gz`) | Drag `Funtime.app` into `Applications`. Unsigned unless Apple Developer signing secrets are configured (see [INSTALL.md](INSTALL.md)). |
+| **Linux** | `x64` (`Ubuntu 22.04+`) | `Funtime-Linux-x64.AppImage`<br>`Funtime-Linux-x64.deb`<br>`Funtime-Linux-x64-Portable.tar.gz` | AppImage runs cleanly with `chmod +x Funtime-Linux-x64.AppImage`. DEB integrates desktop icon, app launcher entry, and `/usr/bin/funtime`. |
+| **Android** | `arm64-v8a`, `armeabi-v7a`, `x86_64` | `Funtime-Android.apk` (or `Funtime-Android-debug.apk` if unsigned keystore) | Install directly on Android 7.0+ with full touch controls. See [INSTALL.md](INSTALL.md) for unknown-sources prompt steps. |
+| **Web (WASM)** | `wasm32` | `Funtime-Web-WASM.zip` | Static WebAssembly bundle served via `funtime --web` or GitHub Pages. |
+
+Every release also publishes **`SHA256SUMS`** and **`manifest.json`** for automated cryptographic verification.
+
+---
+
+## Permanent `funtime` Terminal Command
+
+Once installed via Setup or the one-command launcher, use `funtime` from any terminal:
+
+```text
+funtime                     Launch Funtime desktop application
+funtime launch              Launch Funtime desktop application
+funtime --terminal          Play inside this terminal (24-bit RGB ASCII/half-block mode)
+funtime --web               Serve & open the WebAssembly version in your browser
+funtime --no-audio          Mute terminal audio (combine with --terminal)
+funtime version             Show installed version and user directory paths
+funtime check-update        Check GitHub Releases for a newer version
+funtime update              Download, verify SHA-256, and update while keeping save files
+funtime uninstall           Remove application files & caches (preserves player saves)
+funtime uninstall --purge-data   Remove everything including player saves
+funtime help                Show command reference
+```
 
 ---
 
 ## Live System Boot & CD Player Deck
 
-Turn on **FunTime** to experience a CRT BIOS power-on sequence followed by an interactive **CD Player Deck** where you swap spinning discs, preview track telemetry & VFD spectrum bars, and launch any installed game.
-
 <div align="center">
-  <img src="assets/funtime-boot-cd.gif" alt="FunTime Boot Screen and Spinning CD Player Deck" width="720" style="image-rendering: pixelated;" />
+  <img src="assets/funtime-boot-cd.gif" alt="Funtime Boot Screen and Spinning CD Player Deck" width="720" style="image-rendering: pixelated;" />
 </div>
 
----
-
-## Playable Game Discs (`Single-Player Today · Extensible Catalog`)
-
-Every game implements the [`ArcadeGame`](pixel-raid-rust/crates/core/src/arcade.rs) trait and registers inside [`GAME_CATALOG`](pixel-raid-rust/crates/core/src/games/mod.rs). Switch discs anytime with **`◄ / ►`** in the CD Deck or press **`Tab`** / **`Backspace`** in-game to eject!
+## Playable Game Discs
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <h3>DISC 01 · PIXEL RAID</h3>
-      <img src="assets/funtime-pixel-raid.gif" alt="Pixel Raid Contra-style gameplay with Bloom and Water Reflections" width="420" style="image-rendering: pixelated;" />
+      <h3>DISC 01 · SECTOR RAID</h3>
+      <img src="assets/funtime-pixel-raid.gif" alt="Sector Raid Run and Gun gameplay with Bloom and Water Reflections" width="420" style="image-rendering: pixelated;" />
       <p>
-        <b>Contra-Style Run &amp; Gun Platformer</b><br/>
-        5-tier vertical bridges &amp; drop-through catwalks · 8-directional aiming (<code>↑/↓/←/→</code> + diagonals) · Pulse, Spread &amp; Laser weapons · Boss fights every 3rd stage · Dynamic Day/Sunset/Night, Rain/Snow, Real-Time Water Reflections, Ambient Occlusion &amp; Bloom.
+        <b>Run &amp; Gun Platformer</b><br/>
+        Multi-tier vertical bridges &amp; drop-through catwalks (<code>↓ + Space</code>) · Full 8-directional aiming · Pulse, Spread &amp; Laser weapons · Boss encounters every 3rd stage · Dynamic Day/Sunset/Night skies, Rain/Snow weather &amp; Water Reflections.
       </p>
     </td>
     <td width="50%" align="center">
       <h3>DISC 02 · ASTRO VIPER</h3>
-      <img src="assets/funtime-astro-viper.gif" alt="Astro Viper Retro Space Shooter gameplay" width="420" style="image-rendering: pixelated;" />
+      <img src="assets/funtime-astro-viper.gif" alt="Astro Viper Space Shooter gameplay" width="420" style="image-rendering: pixelated;" />
       <p>
-        <b>Arcade Galactic Wave Shooter (Bonus Disc)</b><br/>
-        Drifting nebula clouds &amp; ringed horizon · Escalating alien formations · Twin-laser &amp; energy shield pickups · Demonstrates plug-and-play multi-game disc switching on Desktop, Android, Web &amp; TUI.
+        <b>Arcade Galactic Wave Shooter</b><br/>
+        Drifting nebula clouds &amp; ringed horizon · Escalating alien formations · Twin-laser &amp; energy shield pickups · Instant hot-swapping via the Funtime CD Deck.
       </p>
     </td>
   </tr>
@@ -54,103 +100,34 @@ Every game implements the [`ArcadeGame`](pixel-raid-rust/crates/core/src/arcade.
 
 ---
 
-## Platform Matrix & Roadmap
-
-| Platform | Target / Format | Status | Multiplayer Roadmap |
-| :--- | :--- | :--- | :--- |
-| **Windows** | `pixel-raid.exe` / `pixel-raid-app.exe` (Desktop GUI) | Ready (1-Player) | Local Shared-Keyboard Co-Op + LAN/Netplay Planned |
-| **Linux** | `pixel-raid` / `pixel-raid-app` (X11/OpenGL/ALSA) | Ready (1-Player) | Local Co-Op + LAN/Netplay Planned |
-| **Android** | Signed/Debug `.apk` (`arm64-v8a`, `armeabi-v7a`, `x86_64`) | Ready (1-Player + Touch D-Pad) | Bluetooth Gamepad + Wi-Fi Co-Op Planned |
-| **Web (WASM)** | `wasm32-unknown-unknown` + HTML5 Canvas | Ready (1-Player in Browser) | WebRTC Peer-to-Peer Co-Op Planned |
-| **Terminal TUI** | `pixel-raid --terminal` (`24-bit` RGB ANSI half-blocks) | Ready (1-Player over CLI/SSH) | Turn/Relay Lobby Planned |
-
-> **Multiplayer Vision:** Right now **FunTime** focuses on polished **1-Player** arcade gameplay. Next milestones expand `InputState` into `InputState[MAX_PLAYERS]` (`Player 1` + `Player 2` shared keyboard / controller split, plus lightweight rollback/state-sync netplay inside `pixel_raid_core`).
-
----
-
 ## Controls
 
-### Pixel Raid (`Disc 01`) & Universal Shortcuts
-| Action | Desktop / Web Keyboard | Terminal TUI | Android Touch |
+| Action | Desktop / Web Keyboard | Terminal Mode | Android Touch |
 | :--- | :--- | :--- | :--- |
-| **Run / Move** | `A` / `D` or `←` / `→` | `A` / `D` or `←` / `→` | Left Touch `←` / `→` |
-| **8-Way Contra Aim** | `W`/`S` or `↑`/`↓` (+ `←`/`→` for diagonals!) | `W`/`S` or `↑`/`↓` (+ `←`/`→`) | Touch `↑` / `↓` + `←` / `→` |
+| **Move / Fly** | `A` / `D` or `←` / `→` | `A` / `D` or `←` / `→` | Left Touch `←` / `→` |
+| **8-Way Aim** | `W`/`S` or `↑`/`↓` (+ `←`/`→` diagonals) | `W`/`S` or `↑`/`↓` (+ `←`/`→`) | Touch `↑` / `↓` + `←` / `→` |
 | **Jump** | `Space` / `K` | `Space` / `K` | `JUMP` Pad |
-| **Drop Down Bridge** | `↓ + Space` (or tap `↓` cleanly on platform) | `↓ + Space` | `↓ + JUMP` |
-| **Fire Weapon** | `J` / `Z` / `X` / `Shift` | `J` / `Z` / `X` / `C` (Auto-Fire toggle) | `FIRE` Pad |
+| **Drop Down Bridge** | `↓ + Space` | `↓ + Space` | `↓ + JUMP` |
+| **Fire Weapon** | `J` / `Z` / `X` / `Shift` | `J` / `Z` / `X` / `C` (Auto-Fire) | `FIRE` Pad |
 | **Pause / GFX / Mute** | `Esc`/`P` · `G` (Graphics) · `M` (Mute) · `F11` | `Esc`/`P` · `G` · `M` · `Q` (Quit) | HUD `GFX` / `=` / `M` |
-| **CD Deck / Eject** | `Tab` / `Backspace` or **CD PLAYER** button | `Tab` / `Backspace` | **CD PLAYER** button |
-
-### Boot Screen & CD Player Deck
-- `Enter` / `Space` / Tap during **Boot Screen** skips straight to the **CD Player**.
-- `←` / `→` / `A` / `D` or clicking slot pills switches between discs (`Disc 01`, `Disc 02`, ...).
-- `Enter` / `Space` or clicking **PLAY DISC ▶** / clicking the spinning CD launches that game.
+| **CD Deck / Eject** | `Tab` / `Backspace` or **CD PLAYER** | `Tab` / `Backspace` | **CD PLAYER** button |
 
 ---
 
-## Quick Start (Run Any Version Locally)
+## Updates, Saves & Uninstallation
 
-### Using Global CLI Commands (After Install)
-```powershell
-pixel-raid                # Launch Desktop GUI (Boot Screen -> CD Player -> Games)
-pixel-raid --terminal     # Play right inside your terminal (24-bit RGB TUI)
-pixel-raid --web          # Serve & open WebAssembly build at http://127.0.0.1:4173/
-```
-
-### From Source (`pixel-raid-rust/`)
-```powershell
-# Windows Desktop / Terminal / Web / APK / Global Install
-.\pixel-raid-rust\scripts\run-windows.ps1
-.\pixel-raid-rust\scripts\run-terminal.ps1
-.\pixel-raid-rust\scripts\run-web.ps1
-.\pixel-raid-rust\scripts\build-apk.ps1
-.\pixel-raid-rust\scripts\install-cli.ps1
-```
-```bash
-# Linux / macOS
-./pixel-raid-rust/scripts/run-linux.sh
-./pixel-raid-rust/scripts/run-terminal.sh
-./pixel-raid-rust/scripts/run-web.sh
-./pixel-raid-rust/scripts/build-apk.sh
-./pixel-raid-rust/scripts/install-cli.sh
-```
+- **Save Data Location:** Your high scores and graphics/audio settings are stored separately from application executables and are **preserved across upgrades, reinstallations, cache cleanups, and default uninstalls**:
+  - Windows: `%LOCALAPPDATA%\Funtime\data\save.json`
+  - macOS: `~/Library/Application Support/Funtime/data/save.json`
+  - Linux: `${XDG_DATA_HOME:-$HOME/.local/share}/funtime/data/save.json`
+  *(Existing saves from earlier `PixelRaid` / `pixel-raid` folders are migrated automatically.)*
+- **Updating & Uninstalling:** See [INSTALL.md](INSTALL.md) for platform-specific update, uninstall, and troubleshooting instructions.
 
 ---
 
-## Adding Future Games to FunTime
+## Documentation Index
 
-**FunTime** is designed as a modular multi-game console host so adding your next game takes 3 steps:
-1. Create `pixel-raid-rust/crates/core/src/games/my_game.rs` implementing [`ArcadeGame`](pixel-raid-rust/crates/core/src/arcade.rs).
-2. Define `pub const DISC: DiscInfo` (disc colors, title, genre, summary) and `pub fn create(seed: u64, save: &SaveData) -> Box<dyn ArcadeGame>`.
-3. Register `DiscEntry` in [`GAME_CATALOG`](pixel-raid-rust/crates/core/src/games/mod.rs) — your game automatically appears as a new spinning disc in the **CD Player Deck** and runs identically on **Windows, Linux, Android, Web, and Terminal TUI**!
-
----
-
-## Automated Releases, Versioning & CI/CD
-
-See [CHANGELOG.md](CHANGELOG.md) for user-friendly release notes (starting with **`v0.0.1`**).
-
-- **Sync Version Everywhere:** Update [CHANGELOG.md](CHANGELOG.md) or run the version sync script so the version automatically appears on the Boot Screen, CD Player Deck, Pixel Raid Title, Terminal TUI, CLI (`pixel-raid --version`), and Android APK:
-  ```powershell
-  # Windows (reads CHANGELOG.md, or pass 0.0.2 to bump + sync)
-  .\pixel-raid-rust\scripts\sync-version.ps1
-  .\pixel-raid-rust\scripts\sync-version.ps1 0.0.2 -Notes "Added co-op mode and new stage."
-  ```
-  ```bash
-  # Linux / macOS
-  ./pixel-raid-rust/scripts/sync-version.sh
-  ./pixel-raid-rust/scripts/sync-version.sh 0.0.2 "Added co-op mode and new stage."
-  ```
-- **Smart Release Gate ([`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)):**
-  - Committing code on an **already-released version** (e.g., staying on `0.0.1`) runs tests without overwriting the existing release or rebuilding setup packages.
-  - Bumping `CHANGELOG.md` to a **new version** (e.g., `0.0.2`) and pushing to `main` automatically builds all setups (**Windows**, **Linux**, **Web WASM**, **Android APK**, and **Terminal TUI/CLI**), creates tag `v0.0.2`, and publishes a new **GitHub Release** with notes straight from `CHANGELOG.md`!
-- **Optional Web Hosting ([`.github/workflows/web-pages.yml`](.github/workflows/web-pages.yml)):** Deploys the WASM web build to **GitHub Pages**.
-
----
-
-## Repository Layout
-
-- `pixel-raid-rust/` — **FunTime** Pure-Rust Emulator Workspace (`core`, `app`, `tui`, `launcher`, `web`, `android`, `scripts`)
-- `retro-pixel-platformer-game/` — Original TypeScript/React web game preserved intact
-- `assets/` — Animated showcase GIFs rendered directly from `pixel_raid_core` (`cargo run --example render_showcase`)
-- `.github/workflows/` — Automated multi-platform CI/CD pipelines (`ci-cd.yml`, `web-pages.yml`)
+- **[INSTALL.md](INSTALL.md)** — Detailed end-user install, update, APK installation, uninstall, and troubleshooting guide.
+- **[DEVELOPMENT.md](DEVELOPMENT.md)** — Developer prerequisites, building from source, running tests, and adding new game discs.
+- **[RELEASE.md](RELEASE.md)** — Release workflow, `CHANGELOG.md` gate, GitHub Actions CI/CD, and signing secrets configuration.
+- **[CHANGELOG.md](CHANGELOG.md)** — User-facing release history.

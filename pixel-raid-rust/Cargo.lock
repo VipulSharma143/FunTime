@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "pixel_raid_app"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "macroquad",
  "pixel_raid_core",
@@ -431,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "pixel_raid_core"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -439,14 +439,18 @@ dependencies = [
 
 [[package]]
 name = "pixel_raid_launcher"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
+ "crc32fast",
+ "flate2",
  "pixel_raid_tui",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "pixel_raid_tui"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "crossterm",
  "pixel_raid_core",

@@ -13,6 +13,7 @@ pixel-raid-rust/android/app/src/main/jniLibs/
 # Node / frontend build artifacts
 node_modules/
 dist/
+dist-*/
 
 # OS / archive metadata & local env secrets
 __MACOSX/

@@ -13,9 +13,16 @@ mkdir -p "$BIN_DIR"
 EXT=""
 if is_windows_shell; then EXT=".exe"; fi
 
+cp "target/release/funtime$EXT" "$BIN_DIR/funtime$EXT"
+cp "target/release/pixel-raid-app$EXT" "$BIN_DIR/funtime-gui$EXT"
 cp "target/release/pixel-raid-app$EXT" "$BIN_DIR/pixel-raid-app$EXT"
 cp "target/release/pixel-raid-tui$EXT" "$BIN_DIR/pixel-raid-tui$EXT"
 cp "target/release/pixel-raid$EXT" "$BIN_DIR/pixel-raid$EXT"
-chmod +x "$BIN_DIR/pixel-raid-app$EXT" "$BIN_DIR/pixel-raid-tui$EXT" "$BIN_DIR/pixel-raid$EXT"
+chmod +x \
+  "$BIN_DIR/funtime$EXT" \
+  "$BIN_DIR/funtime-gui$EXT" \
+  "$BIN_DIR/pixel-raid-app$EXT" \
+  "$BIN_DIR/pixel-raid-tui$EXT" \
+  "$BIN_DIR/pixel-raid$EXT"
 
-echo "Installed pixel-raid, pixel-raid-app, and pixel-raid-tui to $BIN_DIR"
+echo "Installed funtime, funtime-gui, pixel-raid-app, pixel-raid-tui, and pixel-raid to $BIN_DIR"

@@ -86,11 +86,11 @@ if (Test-Path $CargoLockPath) {
     Write-Utf8NoBom $CargoLockPath $lock
 }
 
-Write-Host "Synced FunTime version v$ver (Android versionCode=$verCode) across:"
+Write-Host "Synced Funtime version v$ver (Android versionCode=$verCode) across:"
 Write-Host "  - CHANGELOG.md"
 Write-Host "  - pixel-raid-rust/Cargo.toml & Cargo.lock"
 Write-Host "  - pixel-raid-rust/android/app/build.gradle"
-Write-Host "  - Compiled automatically into Boot Screen, CD Deck, Pixel Raid UI, TUI, and CLI (--version)"
+Write-Host "  - Compiled automatically into Boot Screen, CD Deck, Game UI, TUI, and funtime CLI"
 
 if ($Rebuild) {
     & (Join-Path $PSScriptRoot "install-cli.ps1")

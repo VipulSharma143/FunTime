@@ -177,7 +177,7 @@ pub fn draw_title_overlay(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, hu
     fb.fill_rect_alpha(0, 0, VIEW_W as i32, VIEW_H as i32, 0xFF06040E, 0.80);
     draw_small_btn(fb, buttons, 8, 8, 76, 14, "◄ CD PLAYER", UiAction::EjectDisc);
     fb.draw_text(concat!("v", env!("CARGO_PKG_VERSION")), VIEW_W as i32 - 46, 11, 1, 0xFF94A3B8);
-    fb.draw_text_centered_outlined("PIXEL RAID", VIEW_W as i32 / 2, 44, 4, 0xFFFFE45C, 0xFFD13A2A);
+    fb.draw_text_centered_outlined("SECTOR RAID", VIEW_W as i32 / 2, 44, 4, 0xFFFFE45C, 0xFFD13A2A);
     fb.draw_text_centered("RUN · GUN · SURVIVE", VIEW_W as i32 / 2, 82, 1, 0xFF67E8F9);
     fb.draw_text_centered("BLAST GRUNT, HOPPER, DRONE & BOSSES.", VIEW_W as i32 / 2, 102, 1, 0xFFCBD5E1);
     fb.draw_text_centered("COLLECT PODS FOR SPREAD, LASER & SHIELD.", VIEW_W as i32 / 2, 113, 1, 0xFFCBD5E1);

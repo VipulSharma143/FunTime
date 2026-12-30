@@ -7,7 +7,7 @@ use crate::types::{AudioEvent, GfxSettings, InputState, Mode};
 pub const DISC: DiscInfo = DiscInfo {
     disc_number: 1,
     id: "pixel-raid",
-    title: "PIXEL RAID",
+    title: "SECTOR RAID",
     subtitle: "CONTRA-STYLE RUN & GUN",
     genre: "ACTION PLATFORMER",
     year: concat!("v", env!("CARGO_PKG_VERSION")),

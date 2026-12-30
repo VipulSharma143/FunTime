@@ -95,4 +95,4 @@ if [[ -f "$CARGO_LOCK" ]]; then
   mv "$TMP_LOCK" "$CARGO_LOCK"
 fi
 
-echo "Synced FunTime version v$VER (Android versionCode=$VER_CODE) across Cargo.toml, Cargo.lock, and android/app/build.gradle"
+echo "Synced Funtime version v$VER (Android versionCode=$VER_CODE) across Cargo.toml, Cargo.lock, and android/app/build.gradle"

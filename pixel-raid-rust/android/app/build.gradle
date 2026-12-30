@@ -28,17 +28,32 @@ android {
         applicationId "com.pixelraid.game"
         minSdk 24
         targetSdk 36
-        versionCode 1
-        versionName "0.0.1"
+        versionCode 2
+        versionName "0.0.2"
 
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a", "x86_64"
         }
     }
 
+    signingConfigs {
+        release {
+            def ksPath = System.getenv('FUNTIME_KEYSTORE_PATH')
+            if (ksPath) {
+                storeFile file(ksPath)
+                storePassword System.getenv('FUNTIME_KEYSTORE_PASSWORD') ?: ''
+                keyAlias System.getenv('FUNTIME_KEY_ALIAS') ?: ''
+                keyPassword System.getenv('FUNTIME_KEY_PASSWORD') ?: (System.getenv('FUNTIME_KEYSTORE_PASSWORD') ?: '')
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
+            if (System.getenv('FUNTIME_KEYSTORE_PATH')) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 

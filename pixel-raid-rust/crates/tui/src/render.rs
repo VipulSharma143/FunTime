@@ -142,7 +142,7 @@ impl HalfBlockRenderer {
             let status_row = term_h.max(1);
             let auto_tag = if auto_fire { "ON " } else { "OFF" };
             let bar = format!(
-                " FUNTIME v{} | [A/D/W/S] AIM/MOVE  [SPACE] JUMP  [J/Z] FIRE  [C] AUTO:{}  [TAB] CD  [Q] QUIT",
+                " Funtime v{} | [A/D/W/S] AIM/MOVE  [SPACE] JUMP  [J/Z] FIRE  [C] AUTO:{}  [TAB] CD  [Q] QUIT",
                 env!("CARGO_PKG_VERSION"),
                 auto_tag
             );

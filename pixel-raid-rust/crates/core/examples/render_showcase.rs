@@ -31,7 +31,7 @@ impl GifQuantizer {
                 }
             }
         }
-        // 40 exact signature colors from FunTime / Pixel-CD / Pixel Raid palette
+        // 40 exact signature colors from the Funtime palette
         let custom: &[u32] = &[
             0x06040E, 0x0A0C18, 0x0E0B1C, 0x12162A, 0x1D3A8A, 0x3F77D6, 0x9FD3F2, 0xFFE45C,
             0xFFD166, 0xD13A2A, 0xE8453C, 0x4DE2FF, 0x67E8F9, 0xFF5D6C, 0x7CFF9B, 0xFF9A3C,
@@ -238,7 +238,7 @@ fn generate_banner_gif(out_dir: &Path, q: &GifQuantizer) {
             fb.fill_rect(sx, sy, if si % 5 == 0 { 2 } else { 1 }, 1, col);
         }
 
-        // Left spinning Pixel-CD emblem
+        // Left spinning Disc 01 emblem
         fb.fill_circle_alpha(58, 52, 40, 0xFF4DE2FF, 0.20);
         draw_cd_disc(&mut fb, 58, 52, 32, angle * 2.0, 0xFFD13A2A, 0xFF4DE2FF, 0xFFFFE45C, "01", t * 6.0);
 
@@ -295,7 +295,7 @@ fn generate_boot_cd_gif(out_dir: &Path, q: &GifQuantizer) {
         delays.push(7u16);
     }
 
-    // 2. Disc 01: PIXEL RAID CD Player showcase (14 frames spinning + EQ dancing)
+    // 2. Disc 01: SECTOR RAID CD Player showcase (14 frames spinning + EQ dancing)
     for _ in 0..14 {
         let _ = session.step_simulation(0.08);
         let frame = session.render_frame();

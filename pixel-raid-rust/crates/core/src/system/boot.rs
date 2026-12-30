@@ -95,8 +95,8 @@ impl BootScreen {
             self.elapsed,
         );
 
-        fb.draw_text_centered_outlined("FUNTIME", cx, 108, 3, 0xFFFFE45C, 0xFFD13A2A);
-        let subtitle = format!("PIXEL-CD MULTI-GAME SYSTEM  ·  v{}", crate::APP_VERSION);
+        fb.draw_text_centered_outlined("Funtime", cx, 108, 3, 0xFFFFE45C, 0xFFD13A2A);
+        let subtitle = format!("MULTI-GAME CD SYSTEM  ·  v{}", crate::APP_VERSION);
         fb.draw_text_centered(&subtitle, cx, 138, 1, 0xFF67E8F9);
 
         // Animated hardware POST checks

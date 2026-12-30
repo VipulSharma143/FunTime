@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Funtime
+GenericName=Retro Arcade Emulator
+Comment=Play retro arcade games in Funtime
+Exec=funtime-gui
+Icon=funtime
+Terminal=false
+Categories=Game;Emulator;ArcadeGame;
+StartupWMClass=Funtime

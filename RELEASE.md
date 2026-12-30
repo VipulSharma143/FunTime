@@ -1,0 +1,76 @@
+# Release & Distribution Guide
+
+**Funtime** builds and distributes all cross-platform packages using **GitHub Actions** and **GitHub Releases** (`.github/workflows/ci-cd.yml`).
+
+---
+
+## Version Sync & CHANGELOG Gate
+
+`CHANGELOG.md` at the repository root is the single source of truth for releases:
+
+1. Bump the version in `CHANGELOG.md` (or run `sync-version.ps1` / `sync-version.sh`):
+   ```powershell
+   .\pixel-raid-rust\scripts\sync-version.ps1 0.0.2 -Notes "Summary of player-facing changes."
+   ```
+   ```bash
+   ./pixel-raid-rust/scripts/sync-version.sh 0.0.2 "Summary of player-facing changes."
+   ```
+2. This automatically synchronizes:
+   - `pixel-raid-rust/Cargo.toml` (`[workspace.package].version`)
+   - `pixel-raid-rust/Cargo.lock` (local crate versions)
+   - `pixel-raid-rust/android/app/build.gradle` (`versionCode` & `versionName`)
+   - Compile-time versions shown inside Boot Screen, CD Deck, TUI, and `funtime version`
+
+3. Push to `main`:
+   - If `v<version>` tag **already exists** on `origin`, CI validates tests (`test` job) and skips creating duplicate releases.
+   - If `v<version>` tag is **new**, CI runs all platform build & validation jobs (`build-web`, `build-windows`, `build-macos`, `build-linux`, `build-android`), generates `SHA256SUMS` and `manifest.json`, and publishes a new **GitHub Release** titled **`Funtime v<version>`**.
+
+---
+
+## Published Release Assets
+
+| Asset Filename | Platform / Arch | Validation in CI |
+| :--- | :--- | :--- |
+| `Funtime-Windows-x64-Setup.exe` | Windows x64 | Silent install (`/VERYSILENT`), Start Menu shortcut check, `funtime.exe version`, silent uninstall check |
+| `Funtime-Windows-x64-Portable.zip` | Windows x64 | Archive extraction & `funtime.exe version` / `help` execution |
+| `Funtime-macOS-AppleSilicon.dmg` | macOS arm64 | `plutil -lint Info.plist`, `file` binary arch verify, `hdiutil verify` |
+| `Funtime-macOS-AppleSilicon-Portable.tar.gz` | macOS arm64 | Bundle + CLI sanity checks |
+| `Funtime-macOS-Intel.dmg` | macOS x64 | `plutil -lint Info.plist`, `file` binary arch verify, `hdiutil verify` |
+| `Funtime-macOS-Intel-Portable.tar.gz` | macOS x64 | Bundle + CLI sanity checks |
+| `Funtime-Linux-x64.AppImage` | Linux x64 (Ubuntu 22.04 baseline) | `--appimage-extract-and-run version` execution test |
+| `Funtime-Linux-x64.deb` | Linux x64 (`amd64`) | `sudo dpkg -i`, `/usr/bin/funtime version`, `.desktop`/icon checks, `sudo dpkg -r` |
+| `Funtime-Linux-x64-Portable.tar.gz` | Linux x64 | Binary + resource staging check |
+| `Funtime-Android.apk` (or `Funtime-Android-debug.apk`) | Android (`arm64-v8a`, `armeabi-v7a`, `x86_64`) | `aapt2 dump badging` (`application-label:'Funtime'`), `apksigner verify --verbose`, NDK `.so` check |
+| `Funtime-Web-WASM.zip` | Web (`wasm32`) | Compiled `--bin pixel-raid-app` release WASM |
+| `SHA256SUMS` | All | Verified via `sha256sum -c SHA256SUMS` before release creation |
+| `manifest.json` | All | Consumed by `scripts/install.sh`, `scripts/install.ps1`, and `funtime update` |
+
+---
+
+## Optional Signing Secrets (GitHub Repository Settings → Secrets and variables → Actions)
+
+Never commit keystores, certificates, or passwords into the repository. Configure these GitHub Secrets to enable production signing:
+
+### Android Production APK Signing
+If omitted, CI produces `Funtime-Android-debug.apk` (with `--release` native Rust libraries + debug certificate so Android devices can install it immediately; clearly labeled `-debug`). Configure all four secrets below to produce **`Funtime-Android.apk`** with production release signing:
+
+| Secret Name | Value |
+| :--- | :--- |
+| `ANDROID_KEYSTORE_BASE64` | Base64-encoded `.jks` or `.keystore` file (`base64 -w0 release.jks`) |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
+| `ANDROID_KEY_ALIAS` | Signing key alias |
+| `ANDROID_KEY_PASSWORD` | Key password |
+
+> Keep the same keystore permanently for future releases so Android devices can upgrade in-place over previous versions.
+
+### macOS Developer ID Signing & Notarization
+If omitted, CI produces unsigned `Funtime.app` and `.dmg` packages and warns in build logs. Configure these secrets to enable `codesign` + `xcrun notarytool` + `xcrun stapler`:
+
+| Secret Name | Value |
+| :--- | :--- |
+| `MACOS_SIGNING_CERT_P12` | Base64-encoded Developer ID Application `.p12` certificate |
+| `MACOS_SIGNING_CERT_PASSWORD` | Password protecting the `.p12` certificate |
+| `MACOS_SIGNING_IDENTITY` | Identity string, e.g. `Developer ID Application: Your Name (TEAMID)` |
+| `APPLE_ID` | Apple Developer email (optional, enables notarization) |
+| `APPLE_APP_PASSWORD` | App-specific password for `notarytool` |
+| `APPLE_TEAM_ID` | 10-character Apple Developer Team ID |
