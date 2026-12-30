@@ -1,9 +1,13 @@
+use std::collections::BTreeMap;
+
 use crate::arcade::{ArcadeGame, Hotkey, NavKey, StepOutcome};
 use crate::constants::STEP;
+use crate::controls::{BindAction, ControlKey, GameControls, TouchElement, TouchLayout, TouchVisualState};
 use crate::games::{create_disc, GAME_CATALOG};
 use crate::renderer::lighting::{apply_emissive_bloom, BloomBuffer};
+use crate::renderer::ui::draw_touch_overlay;
 use crate::renderer::{FrameBuffer, HitButton, UiAction};
-use crate::system::{BootScreen, CdPlayerUi};
+use crate::system::{BootScreen, CdPlayerUi, ControlsMenu, ControlsTab};
 use crate::types::{AudioEvent, GfxSettings, InputState};
 
 pub const GFX_ROW_COUNT: usize = 10;
@@ -15,10 +19,33 @@ pub struct SaveData {
     pub gfx: GfxSettings,
     #[serde(default)]
     pub last_disc: usize,
+    #[serde(default)]
+    pub controls: BTreeMap<String, GameControls>,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+impl SaveData {
+    pub fn controls_for_disc(&self, disc_id: &str) -> GameControls {
+        self.controls
+            .get(disc_id)
+            .cloned()
+            .unwrap_or_else(|| GameControls::default_for_disc(disc_id))
+    }
+
+    pub fn controls_for_disc_mut(&mut self, disc_id: &str) -> &mut GameControls {
+        self.controls
+            .entry(disc_id.to_string())
+            .or_insert_with(|| GameControls::default_for_disc(disc_id))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn save_path() -> Option<std::path::PathBuf> {
+    if let Ok(custom) = std::env::var("FUNTIME_DATA_DIR") {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            return Some(std::path::PathBuf::from(trimmed).join("save.json"));
+        }
+    }
     #[cfg(target_os = "windows")]
     {
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
@@ -43,7 +70,7 @@ fn save_path() -> Option<std::path::PathBuf> {
             );
         }
     }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
     {
         if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
             if !xdg.trim().is_empty() {
@@ -69,7 +96,7 @@ fn save_path() -> Option<std::path::PathBuf> {
     None
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(target_arch = "wasm32"))]
 fn legacy_save_path() -> Option<std::path::PathBuf> {
     #[cfg(target_os = "windows")]
     {
@@ -81,7 +108,7 @@ fn legacy_save_path() -> Option<std::path::PathBuf> {
             );
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     {
         if let Ok(home) = std::env::var("HOME") {
             return Some(
@@ -96,7 +123,7 @@ fn legacy_save_path() -> Option<std::path::PathBuf> {
     None
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(target_arch = "wasm32"))]
 fn load_save_from_paths(primary: Option<&std::path::Path>, legacy: Option<&std::path::Path>) -> SaveData {
     if let Some(p) = primary {
         if let Ok(txt) = std::fs::read_to_string(p) {
@@ -122,27 +149,26 @@ fn load_save_from_paths(primary: Option<&std::path::Path>, legacy: Option<&std::
 }
 
 pub fn load_save() -> SaveData {
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(target_arch = "wasm32"))]
     {
         let primary = save_path();
         let legacy = legacy_save_path();
         return load_save_from_paths(primary.as_deref(), legacy.as_deref());
     }
-    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    #[cfg(target_arch = "wasm32")]
     SaveData::default()
 }
 
 pub fn store_save(hi: i32, muted: bool, gfx: &GfxSettings) {
-    store_save_full(&SaveData {
-        hi,
-        muted,
-        gfx: gfx.clone(),
-        last_disc: 0,
-    });
+    let mut existing = load_save();
+    existing.hi = hi;
+    existing.muted = muted;
+    existing.gfx = gfx.clone();
+    store_save_full(&existing);
 }
 
 pub fn store_save_full(data: &SaveData) {
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(target_arch = "wasm32"))]
     {
         if let Some(p) = save_path() {
             if let Some(parent) = p.parent() {
@@ -153,7 +179,7 @@ pub fn store_save_full(data: &SaveData) {
             }
         }
     }
-    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    #[cfg(target_arch = "wasm32")]
     {
         let _ = data;
     }
@@ -169,8 +195,10 @@ enum SessionMode {
 pub struct GameSession {
     seed: u64,
     mode: SessionMode,
+    controls_menu: Option<ControlsMenu>,
     pub save: SaveData,
     pub show_touch: bool,
+    pub touch_visual: TouchVisualState,
     pub fb: FrameBuffer,
     pub buttons: Vec<HitButton>,
     pub input: InputState,
@@ -189,14 +217,102 @@ impl GameSession {
         Self {
             seed,
             mode: SessionMode::Boot(BootScreen::new()),
+            controls_menu: None,
             save: saved,
             show_touch,
+            touch_visual: TouchVisualState::default(),
             fb: FrameBuffer::new(),
             buttons: Vec::with_capacity(32),
             input: InputState::default(),
             acc: 0.0,
             audio_queue: Vec::new(),
             bloom: BloomBuffer::new(),
+        }
+    }
+
+    #[inline]
+    pub fn is_controls_open(&self) -> bool {
+        self.controls_menu.is_some()
+    }
+
+    #[inline]
+    pub fn is_touch_editor_open(&self) -> bool {
+        matches!(&self.controls_menu, Some(m) if m.tab == ControlsTab::Touch)
+    }
+
+    #[inline]
+    pub fn is_capturing_key(&self) -> bool {
+        matches!(&self.controls_menu, Some(m) if m.capturing.is_some())
+    }
+
+    #[inline]
+    pub fn active_disc_id(&self) -> &'static str {
+        if let Some(menu) = &self.controls_menu {
+            return menu.active_disc_id();
+        }
+        match &self.mode {
+            SessionMode::InGame(g) => g.info().id,
+            _ => GAME_CATALOG[self.selected_disc() % GAME_CATALOG.len()].info.id,
+        }
+    }
+
+    pub fn active_controls(&self) -> GameControls {
+        self.save.controls_for_disc(self.active_disc_id())
+    }
+
+    pub fn editor_touch_layout(&self) -> Option<(String, TouchLayout)> {
+        let menu = self.controls_menu.as_ref()?;
+        if menu.tab != ControlsTab::Touch {
+            return None;
+        }
+        let id = menu.active_disc_id();
+        Some((id.to_string(), self.save.controls_for_disc(id).touch))
+    }
+
+    pub fn select_touch_element(&mut self, elem: TouchElement) {
+        if let Some(menu) = &mut self.controls_menu {
+            menu.selected_elem = elem;
+        }
+    }
+
+    pub fn move_touch_element(&mut self, elem: TouchElement, x: f32, y: f32) {
+        let Some(menu) = &mut self.controls_menu else {
+            return;
+        };
+        menu.selected_elem = elem;
+        let id = menu.active_disc_id();
+        self.save.controls_for_disc_mut(id).touch.move_element(elem, x, y);
+    }
+
+    pub fn set_touch_visual(&mut self, visual: TouchVisualState) {
+        self.touch_visual = visual;
+    }
+
+    pub fn cancel_key_capture(&mut self) {
+        if let Some(menu) = &mut self.controls_menu {
+            menu.capturing = None;
+        }
+    }
+
+    pub fn assign_captured_key(&mut self, key: ControlKey) {
+        let Some(menu) = &mut self.controls_menu else {
+            return;
+        };
+        if let Some((action, alt)) = menu.capturing.take() {
+            let id = menu.active_disc_id();
+            self.save.controls_for_disc_mut(id).keys.set(action, alt, key);
+            self.save();
+        }
+    }
+
+    pub fn open_controls(&mut self) {
+        let idx = self.selected_disc();
+        self.controls_menu = Some(ControlsMenu::new(idx, self.show_touch));
+    }
+
+    pub fn close_controls(&mut self) {
+        if self.controls_menu.take().is_some() {
+            self.save();
         }
     }
 
@@ -217,7 +333,7 @@ impl GameSession {
 
     #[inline]
     pub fn is_playing(&self) -> bool {
-        matches!(&self.mode, SessionMode::InGame(g) if g.is_playing())
+        self.controls_menu.is_none() && matches!(&self.mode, SessionMode::InGame(g) if g.is_playing())
     }
 
     #[inline]
@@ -292,6 +408,23 @@ impl GameSession {
     }
 
     pub fn on_hotkey(&mut self, key: Hotkey) -> bool {
+        if let Some(menu) = &mut self.controls_menu {
+            if key == Hotkey::BackOrPause {
+                if menu.capturing.is_some() {
+                    menu.capturing = None;
+                } else {
+                    self.close_controls();
+                }
+                return true;
+            }
+            if key == Hotkey::ToggleMute {
+                self.save.muted = !self.save.muted;
+                self.audio_queue.push(AudioEvent::SetMuted(self.save.muted));
+                self.save();
+                return true;
+            }
+            return false;
+        }
         match &mut self.mode {
             SessionMode::Boot(_) => {
                 if key == Hotkey::ToggleMute {
@@ -330,6 +463,61 @@ impl GameSession {
     }
 
     pub fn on_nav(&mut self, nav: NavKey) -> bool {
+        if let Some(menu) = &mut self.controls_menu {
+            if menu.capturing.is_some() {
+                return false;
+            }
+            match menu.tab {
+                ControlsTab::Keyboard => match nav {
+                    NavKey::Up => {
+                        let len = BindAction::ALL.len();
+                        menu.key_cursor = if menu.key_cursor == 0 { len - 1 } else { menu.key_cursor - 1 };
+                        return true;
+                    }
+                    NavKey::Down => {
+                        menu.key_cursor = (menu.key_cursor + 1) % BindAction::ALL.len();
+                        return true;
+                    }
+                    NavKey::Left | NavKey::Right => {
+                        menu.key_alt = !menu.key_alt;
+                        return true;
+                    }
+                    NavKey::Confirm => {
+                        let act = BindAction::ALL[menu.key_cursor % BindAction::ALL.len()];
+                        menu.capturing = Some((act, menu.key_alt));
+                        return true;
+                    }
+                },
+                ControlsTab::Touch => match nav {
+                    NavKey::Left => {
+                        menu.prev_game();
+                        return true;
+                    }
+                    NavKey::Right => {
+                        menu.next_game();
+                        return true;
+                    }
+                    NavKey::Up => {
+                        let id = menu.active_disc_id();
+                        let elem = menu.selected_elem;
+                        self.save.controls_for_disc_mut(id).touch.adjust_scale(elem, 0.10);
+                        self.save();
+                        return true;
+                    }
+                    NavKey::Down => {
+                        let id = menu.active_disc_id();
+                        let elem = menu.selected_elem;
+                        self.save.controls_for_disc_mut(id).touch.adjust_scale(elem, -0.10);
+                        self.save();
+                        return true;
+                    }
+                    NavKey::Confirm => {
+                        self.close_controls();
+                        return true;
+                    }
+                },
+            }
+        }
         match &mut self.mode {
             SessionMode::Boot(_) => {
                 if nav == NavKey::Confirm {
@@ -387,6 +575,10 @@ impl GameSession {
             return false;
         };
 
+        if self.controls_menu.is_some() {
+            return self.handle_controls_action(action);
+        }
+
         match &mut self.mode {
             SessionMode::Boot(_) => {
                 if action == UiAction::BootSkip {
@@ -421,6 +613,7 @@ impl GameSession {
                         }
                         cd.begin_launch();
                     }
+                    UiAction::OpenControls => self.open_controls(),
                     UiAction::ReplayBoot => self.replay_boot(),
                     UiAction::ToggleMute => {
                         self.save.muted = !self.save.muted;
@@ -432,6 +625,10 @@ impl GameSession {
                 true
             }
             SessionMode::InGame(game) => {
+                if action == UiAction::OpenControls {
+                    self.open_controls();
+                    return true;
+                }
                 let mut out = StepOutcome::default();
                 let handled = game.on_ui_action(action, &mut out);
                 self.apply_outcome(out);
@@ -440,7 +637,89 @@ impl GameSession {
         }
     }
 
+    fn handle_controls_action(&mut self, action: UiAction) -> bool {
+        let Some(menu) = &mut self.controls_menu else {
+            return false;
+        };
+        let disc_id = menu.active_disc_id();
+        match action {
+            UiAction::CloseControls => {
+                self.close_controls();
+            }
+            UiAction::ControlsPrevGame => {
+                menu.prev_game();
+            }
+            UiAction::ControlsNextGame => {
+                menu.next_game();
+            }
+            UiAction::ControlsTabKeyboard => {
+                menu.capturing = None;
+                menu.tab = ControlsTab::Keyboard;
+            }
+            UiAction::ControlsTabTouch => {
+                menu.capturing = None;
+                menu.tab = ControlsTab::Touch;
+            }
+            UiAction::ControlsBindSlot { row, alt } => {
+                if row < BindAction::ALL.len() {
+                    menu.key_cursor = row;
+                    menu.key_alt = alt;
+                    menu.capturing = Some((BindAction::ALL[row], alt));
+                }
+            }
+            UiAction::ControlsSwapKeysLR => {
+                menu.capturing = None;
+                self.save.controls_for_disc_mut(disc_id).keys.swap_left_right();
+                self.save();
+            }
+            UiAction::ControlsResetGame => {
+                menu.capturing = None;
+                self.save.controls.insert(
+                    disc_id.to_string(),
+                    GameControls::default_for_disc(disc_id),
+                );
+                self.save();
+            }
+            UiAction::TouchSelectElement(elem) => {
+                menu.selected_elem = elem;
+            }
+            UiAction::TouchScaleDelta(sign) => {
+                let elem = menu.selected_elem;
+                self.save
+                    .controls_for_disc_mut(disc_id)
+                    .touch
+                    .adjust_scale(elem, sign as f32 * 0.10);
+                self.save();
+            }
+            UiAction::TouchScaleAllDelta(sign) => {
+                self.save
+                    .controls_for_disc_mut(disc_id)
+                    .touch
+                    .adjust_all_scales(sign as f32 * 0.10);
+                self.save();
+            }
+            UiAction::TouchSwapSides => {
+                self.save.controls_for_disc_mut(disc_id).touch.swap_left_right_sides();
+                self.save();
+            }
+            UiAction::TouchSwapJumpFire => {
+                self.save.controls_for_disc_mut(disc_id).touch.swap_jump_fire();
+                self.save();
+            }
+            UiAction::TouchToggleInvertX => {
+                let t = &mut self.save.controls_for_disc_mut(disc_id).touch;
+                t.invert_x = !t.invert_x;
+                self.save();
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub fn step_simulation(&mut self, dt_raw: f32) -> Vec<AudioEvent> {
+        if self.controls_menu.is_some() {
+            return std::mem::take(&mut self.audio_queue);
+        }
         let dt = dt_raw.clamp(0.0, 0.08);
         let mut launch_idx: Option<usize> = None;
         let mut pending_out: Option<StepOutcome> = None;
@@ -520,6 +799,13 @@ impl GameSession {
         if shell_bloom && self.save.gfx.bloom {
             apply_emissive_bloom(&mut self.fb, &mut self.bloom, 0.55);
         }
+        if let Some(menu) = &self.controls_menu {
+            self.buttons.clear();
+            menu.render(&mut self.fb, &mut self.buttons, &self.save);
+        } else if self.show_touch && self.is_playing() {
+            let touch = self.active_controls().touch;
+            draw_touch_overlay(&mut self.fb, &touch, &self.touch_visual, None);
+        }
         &self.fb.pixels
     }
 }
@@ -527,6 +813,27 @@ impl GameSession {
 #[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn controls_persist_independently_per_game() {
+        let mut save = SaveData::default();
+        save.controls_for_disc_mut("pixel-raid").keys.fire = ControlKey::F;
+        save.controls_for_disc_mut("pixel-raid").touch.swap_left_right_sides();
+
+        // Astro Viper stays at its own independent defaults!
+        let pr = save.controls_for_disc("pixel-raid");
+        let av = save.controls_for_disc("astro-viper");
+        assert_eq!(pr.keys.fire, ControlKey::F);
+        assert_eq!(av.keys.fire, ControlKey::J);
+        assert!(pr.touch.stick.x > 300.0);
+        assert!(av.touch.stick.x < 120.0);
+
+        // JSON roundtrip preserves custom bindings & touch layout
+        let json = serde_json::to_string(&save).unwrap();
+        let reloaded: SaveData = serde_json::from_str(&json).unwrap();
+        assert_eq!(reloaded.controls_for_disc("pixel-raid"), pr);
+        assert_eq!(reloaded.controls_for_disc("astro-viper"), av);
+    }
 
     #[test]
     fn load_save_migrates_legacy_without_overwriting_primary() {
@@ -544,6 +851,7 @@ mod tests {
             muted: true,
             gfx: GfxSettings::default(),
             last_disc: 1,
+            controls: BTreeMap::new(),
         };
         std::fs::write(&legacy_file, serde_json::to_string(&old).unwrap()).unwrap();
 
@@ -560,6 +868,7 @@ mod tests {
             muted: false,
             gfx: GfxSettings::default(),
             last_disc: 0,
+            controls: BTreeMap::new(),
         };
         std::fs::write(&primary_file, serde_json::to_string(&newer).unwrap()).unwrap();
         let reloaded = load_save_from_paths(Some(&primary_file), Some(&legacy_file));

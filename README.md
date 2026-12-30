@@ -104,13 +104,13 @@ funtime help                Show command reference
 
 | Action | Desktop / Web Keyboard | Terminal Mode | Android Touch |
 | :--- | :--- | :--- | :--- |
-| **Move / Fly** | `A` / `D` or `←` / `→` | `A` / `D` or `←` / `→` | Left Touch `←` / `→` |
-| **8-Way Aim** | `W`/`S` or `↑`/`↓` (+ `←`/`→` diagonals) | `W`/`S` or `↑`/`↓` (+ `←`/`→`) | Touch `↑` / `↓` + `←` / `→` |
-| **Jump** | `Space` / `K` | `Space` / `K` | `JUMP` Pad |
-| **Drop Down Bridge** | `↓ + Space` | `↓ + Space` | `↓ + JUMP` |
-| **Fire Weapon** | `J` / `Z` / `X` / `Shift` | `J` / `Z` / `X` / `C` (Auto-Fire) | `FIRE` Pad |
+| **Move / Fly** | `A` / `D` or `←` / `→` *(Customizable)* | `A` / `D` or `←` / `→` *(Customizable)* | Virtual Analog Joystick |
+| **8-Way Aim** | `W`/`S` or `↑`/`↓` (+ diagonals) | `W`/`S` or `↑`/`↓` (+ diagonals) | 360° -> 8-Way Thumb Joystick |
+| **Jump** | `Space` / `K` *(Customizable)* | `Space` / `K` *(Customizable)* | Movable/Resizable `JUMP` Button |
+| **Drop Down Bridge** | `↓ + Space` | `↓ + Space` | Stick Down + `JUMP` |
+| **Fire Weapon** | `J` / `Z` / `X` / `Shift` *(Customizable)* | `J` / `Z` / `X` / `C` (Auto-Fire) | Movable/Resizable `FIRE` Button |
 | **Pause / GFX / Mute** | `Esc`/`P` · `G` (Graphics) · `M` (Mute) · `F11` | `Esc`/`P` · `G` · `M` · `Q` (Quit) | HUD `GFX` / `=` / `M` |
-| **CD Deck / Eject** | `Tab` / `Backspace` or **CD PLAYER** | `Tab` / `Backspace` | **CD PLAYER** button |
+| **CD Deck / Controls** | `Tab` (Eject) · `CONTROLS` button (`C`) | `Tab` · `CONTROLS` button | **CD PLAYER** · **⚙ CONTROLS** |
 
 ---
 

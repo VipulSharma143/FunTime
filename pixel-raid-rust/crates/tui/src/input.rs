@@ -4,7 +4,7 @@ use std::time::Duration;
 use crossterm::event::{
     self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
 };
-use pixel_raid_core::{GameSession, Hotkey, InputState, NavKey, VIEW_H, VIEW_W};
+use pixel_raid_core::{ControlKey, GameSession, Hotkey, InputState, NavKey, VIEW_H, VIEW_W};
 
 #[derive(Default)]
 pub struct HoldState {
@@ -75,6 +75,41 @@ pub enum PollOutcome {
     Resized(u16, u16),
 }
 
+fn crossterm_to_control_key(code: KeyCode, mods: KeyModifiers) -> Option<ControlKey> {
+    if mods.contains(KeyModifiers::CONTROL) && !matches!(code, KeyCode::Char(_)) {
+        return Some(ControlKey::Ctrl);
+    }
+    Some(match code {
+        KeyCode::Char(c) => match c.to_ascii_uppercase() {
+            'A' => ControlKey::A, 'B' => ControlKey::B, 'C' => ControlKey::C, 'D' => ControlKey::D,
+            'E' => ControlKey::E, 'F' => ControlKey::F, 'G' => ControlKey::G, 'H' => ControlKey::H,
+            'I' => ControlKey::I, 'J' => ControlKey::J, 'K' => ControlKey::K, 'L' => ControlKey::L,
+            'M' => ControlKey::M, 'N' => ControlKey::N, 'O' => ControlKey::O, 'P' => ControlKey::P,
+            'Q' => ControlKey::Q, 'R' => ControlKey::R, 'S' => ControlKey::S, 'T' => ControlKey::T,
+            'U' => ControlKey::U, 'V' => ControlKey::V, 'W' => ControlKey::W, 'X' => ControlKey::X,
+            'Y' => ControlKey::Y, 'Z' => ControlKey::Z,
+            '0' => ControlKey::Num0, '1' => ControlKey::Num1, '2' => ControlKey::Num2,
+            '3' => ControlKey::Num3, '4' => ControlKey::Num4, '5' => ControlKey::Num5,
+            '6' => ControlKey::Num6, '7' => ControlKey::Num7, '8' => ControlKey::Num8,
+            '9' => ControlKey::Num9,
+            ' ' => ControlKey::Space,
+            ',' => ControlKey::Comma,
+            '.' => ControlKey::Period,
+            '/' => ControlKey::Slash,
+            ';' => ControlKey::Semicolon,
+            _ => return None,
+        },
+        KeyCode::Left => ControlKey::Left,
+        KeyCode::Right => ControlKey::Right,
+        KeyCode::Up => ControlKey::Up,
+        KeyCode::Down => ControlKey::Down,
+        KeyCode::Enter => ControlKey::Enter,
+        KeyCode::Tab => ControlKey::Tab,
+        KeyCode::Backspace => ControlKey::Backspace,
+        _ => return None,
+    })
+}
+
 pub fn poll_tui_events(
     session: &mut GameSession,
     hold: &mut HoldState,
@@ -96,32 +131,61 @@ pub fn poll_tui_events(
                 }
                 let ttl_val = if is_press { 0.38 } else { 0.18 };
 
+                if session.is_capturing_key() {
+                    if is_press {
+                        if k.code == KeyCode::Esc {
+                            session.cancel_key_capture();
+                        } else if matches!(k.code, KeyCode::Backspace | KeyCode::Delete) {
+                            session.assign_captured_key(ControlKey::None);
+                        } else if let Some(ck) = crossterm_to_control_key(k.code, k.modifiers) {
+                            session.assign_captured_key(ck);
+                        }
+                    }
+                    continue;
+                }
+
                 if is_press {
                     match k.code {
-                        KeyCode::Char('q') | KeyCode::Char('Q') => {
+                        KeyCode::Char('q') | KeyCode::Char('Q') if !session.is_controls_open() => {
                             session.save();
                             return Ok(PollOutcome::Quit);
                         }
-                        KeyCode::Esc | KeyCode::Char('p') | KeyCode::Char('P') => {
+                        KeyCode::Esc => {
+                            session.on_hotkey(Hotkey::BackOrPause);
+                            if !session.is_gfx_open() {
+                                hold.clear();
+                            }
+                            continue;
+                        }
+                        KeyCode::Char('p') | KeyCode::Char('P')
+                            if !session.is_controls_open()
+                                && !(session.is_playing()
+                                    && session.active_controls().keys.uses_key(ControlKey::P)) =>
+                        {
                             session.on_hotkey(Hotkey::BackOrPause);
                             if !session.is_gfx_open() {
                                 hold.clear();
                             }
                         }
-                        KeyCode::Char('m') | KeyCode::Char('M') => {
+                        KeyCode::Char('m') | KeyCode::Char('M') if !session.is_playing() => {
                             session.on_hotkey(Hotkey::ToggleMute);
                         }
                         KeyCode::Char('c') | KeyCode::Char('C') => {
-                            hold.auto_fire = !hold.auto_fire;
+                            if session.in_cd_player() && !session.is_controls_open() {
+                                session.open_controls();
+                                continue;
+                            } else if session.is_playing() {
+                                hold.auto_fire = !hold.auto_fire;
+                            }
                         }
-                        KeyCode::Char('g') | KeyCode::Char('G') => {
+                        KeyCode::Char('g') | KeyCode::Char('G') if !session.is_playing() => {
                             session.on_hotkey(Hotkey::ToggleGfx);
                         }
-                        KeyCode::Tab | KeyCode::Backspace => {
+                        KeyCode::Tab | KeyCode::Backspace if !session.is_controls_open() => {
                             session.on_hotkey(Hotkey::EjectDisc);
                             hold.clear();
                         }
-                        KeyCode::Char('r') | KeyCode::Char('R') => {
+                        KeyCode::Char('r') | KeyCode::Char('R') if !session.is_playing() => {
                             if session.on_hotkey(Hotkey::Restart) {
                                 hold.clear();
                             }
@@ -130,7 +194,7 @@ pub fn poll_tui_events(
                     }
                 }
 
-                // Menu / Boot / CD Player / GFX / Overlay navigation when not actively in gameplay
+                // Menu / CD Player / GFX / Controls / Overlay navigation
                 if !session.is_playing() {
                     if is_press {
                         let nav = match k.code {
@@ -150,79 +214,70 @@ pub fn poll_tui_events(
                     continue;
                 }
 
-                let is_jump_key = matches!(
-                    k.code,
-                    KeyCode::Char(' ') | KeyCode::Char('k') | KeyCode::Char('K')
-                );
+                // Gameplay uses the active disc's saved KeyBindings!
+                let Some(ck) = crossterm_to_control_key(k.code, k.modifiers) else {
+                    continue;
+                };
+                let kb = session.active_controls().keys;
 
-                match k.code {
-                    KeyCode::Left | KeyCode::Char('a') | KeyCode::Char('A') => {
-                        if is_release {
-                            hold.left_held = false;
-                        } else {
-                            hold.left_held = true;
-                            hold.right_held = false;
-                            hold.right_ttl = 0.0;
-                            hold.left_ttl = ttl_val;
-                        }
+                if ck == kb.left || ck == kb.left_alt {
+                    if is_release {
+                        hold.left_held = false;
+                    } else {
+                        hold.left_held = true;
+                        hold.right_held = false;
+                        hold.right_ttl = 0.0;
+                        hold.left_ttl = ttl_val;
                     }
-                    KeyCode::Right | KeyCode::Char('d') | KeyCode::Char('D') => {
-                        if is_release {
-                            hold.right_held = false;
-                        } else {
-                            hold.right_held = true;
-                            hold.left_held = false;
-                            hold.left_ttl = 0.0;
-                            hold.right_ttl = ttl_val;
-                        }
+                }
+                if ck == kb.right || ck == kb.right_alt {
+                    if is_release {
+                        hold.right_held = false;
+                    } else {
+                        hold.right_held = true;
+                        hold.left_held = false;
+                        hold.left_ttl = 0.0;
+                        hold.right_ttl = ttl_val;
                     }
-                    KeyCode::Up | KeyCode::Char('w') | KeyCode::Char('W') => {
-                        if is_release {
-                            hold.up_held = false;
-                        } else {
-                            hold.up_held = true;
-                            hold.down_held = false;
-                            hold.down_ttl = 0.0;
-                            hold.up_ttl = ttl_val;
-                        }
+                }
+                if ck == kb.up || ck == kb.up_alt {
+                    if is_release {
+                        hold.up_held = false;
+                    } else {
+                        hold.up_held = true;
+                        hold.down_held = false;
+                        hold.down_ttl = 0.0;
+                        hold.up_ttl = ttl_val;
                     }
-                    KeyCode::Down | KeyCode::Char('s') | KeyCode::Char('S') => {
-                        if is_release {
-                            hold.down_held = false;
-                        } else {
-                            hold.down_held = true;
-                            hold.up_held = false;
-                            hold.up_ttl = 0.0;
-                            hold.down_ttl = ttl_val;
-                        }
+                }
+                if ck == kb.down || ck == kb.down_alt {
+                    if is_release {
+                        hold.down_held = false;
+                    } else {
+                        hold.down_held = true;
+                        hold.up_held = false;
+                        hold.up_ttl = 0.0;
+                        hold.down_ttl = ttl_val;
                     }
-                    _ if is_jump_key => {
-                        if is_release {
-                            hold.jump_held = false;
-                        } else {
-                            if is_press {
-                                session.on_jump_press();
-                            }
-                            hold.jump_held = true;
-                            hold.jump_ttl = 0.22;
+                }
+                if ck == kb.jump || ck == kb.jump_alt {
+                    if is_release {
+                        hold.jump_held = false;
+                    } else {
+                        if is_press {
+                            session.on_jump_press();
                         }
+                        hold.jump_held = true;
+                        hold.jump_ttl = 0.22;
                     }
-                    KeyCode::Char('j')
-                    | KeyCode::Char('J')
-                    | KeyCode::Char('z')
-                    | KeyCode::Char('Z')
-                    | KeyCode::Char('x')
-                    | KeyCode::Char('X')
-                    | KeyCode::Char('f')
-                    | KeyCode::Char('F') => {
-                        if is_release {
-                            hold.fire_held = false;
-                        } else {
-                            hold.fire_held = true;
-                            hold.fire_ttl = ttl_val;
-                        }
+                }
+                if ck == kb.fire || ck == kb.fire_alt {
+                    if is_release {
+                        hold.fire_held = false;
+                    } else {
+                        hold.fire_held = true;
+                        hold.fire_ttl = ttl_val;
                     }
-                    _ => {}
                 }
             }
             Event::Mouse(m) => {

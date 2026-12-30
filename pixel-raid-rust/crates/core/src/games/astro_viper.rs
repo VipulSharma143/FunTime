@@ -381,7 +381,7 @@ impl ArcadeGame for AstroViperCartridge {
         }
     }
 
-    fn render(&mut self, fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, show_touch: bool) {
+    fn render(&mut self, fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, _show_touch: bool) {
         fb.fill_rect(0, 0, VIEW_W as i32, VIEW_H as i32, 0xFF040612);
 
         // Deep nebula clouds & distant ringed planet for atmospheric arcade depth
@@ -468,10 +468,11 @@ impl ArcadeGame for AstroViperCartridge {
             }
             Mode::Paused => {
                 fb.fill_rect_alpha(0, 22, VIEW_W as i32, VIEW_H as i32 - 22, 0xFF050714, 0.80);
-                fb.draw_text_centered_outlined("PAUSED", VIEW_W as i32 / 2, 66, 3, 0xFFFFE45C, 0xFFD13A2A);
-                add_btn(fb, buttons, VIEW_W as i32 / 2 - 58, 112, 116, 18, "▶ RESUME", UiAction::Resume);
-                add_btn(fb, buttons, VIEW_W as i32 / 2 - 58, 136, 116, 18, "RESTART", UiAction::RestartStage);
-                add_btn(fb, buttons, VIEW_W as i32 / 2 - 58, 160, 116, 18, "⏏ EJECT DISC", UiAction::EjectDisc);
+                fb.draw_text_centered_outlined("PAUSED", VIEW_W as i32 / 2, 54, 3, 0xFFFFE45C, 0xFFD13A2A);
+                add_btn(fb, buttons, VIEW_W as i32 / 2 - 62, 98, 124, 18, "▶ RESUME", UiAction::Resume);
+                add_btn(fb, buttons, VIEW_W as i32 / 2 - 62, 122, 124, 18, "⚙ CONTROLS", UiAction::OpenControls);
+                add_btn(fb, buttons, VIEW_W as i32 / 2 - 62, 146, 124, 18, "RESTART", UiAction::RestartStage);
+                add_btn(fb, buttons, VIEW_W as i32 / 2 - 62, 170, 124, 18, "⏏ EJECT DISC", UiAction::EjectDisc);
             }
             Mode::GameOver => {
                 fb.fill_rect_alpha(0, 22, VIEW_W as i32, VIEW_H as i32 - 22, 0xFF050714, 0.82);
@@ -480,11 +481,7 @@ impl ArcadeGame for AstroViperCartridge {
                 add_btn(fb, buttons, VIEW_W as i32 / 2 - 58, 130, 116, 18, "↻ RETRY", UiAction::RestartStage);
                 add_btn(fb, buttons, VIEW_W as i32 / 2 - 58, 154, 116, 18, "⏏ CD PLAYER", UiAction::EjectDisc);
             }
-            _ => {
-                if show_touch {
-                    crate::renderer::ui::draw_touch_overlay(fb);
-                }
-            }
+            _ => {}
         }
     }
 

@@ -201,6 +201,11 @@ public class MainActivity extends Activity {
         setContentView(layout);
         setFullScreen(true);
 
+        try {
+            android.system.Os.setenv("FUNTIME_DATA_DIR", getFilesDir().getAbsolutePath(), true);
+        } catch (Exception ignored) {
+        }
+
         QuadNative.activityOnCreate(this);
     }
 

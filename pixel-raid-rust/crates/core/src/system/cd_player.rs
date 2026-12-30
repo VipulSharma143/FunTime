@@ -85,6 +85,7 @@ impl CdPlayerUi {
             0xFFFDE047,
         );
 
+        draw_deck_btn(fb, buttons, VIEW_W as i32 - 156, 5, 70, 15, "CONTROLS", 0xFF1D4ED8, 0xFFE0F2FE, UiAction::OpenControls);
         draw_deck_btn(fb, buttons, VIEW_W as i32 - 80, 5, 52, 15, "↻ BOOT", 0xFF232946, 0xFFCBD5E1, UiAction::ReplayBoot);
         draw_deck_btn(
             fb,
@@ -222,7 +223,7 @@ impl CdPlayerUi {
         // Bottom system guide
         fb.fill_rect(0, VIEW_H as i32 - 22, VIEW_W as i32, 22, 0xFF070914);
         fb.draw_text_centered(
-            "←/→ OR A/D: CHANGE DISC   ·   ENTER/SPACE: PLAY   ·   TAB: EJECT IN GAME",
+            "←/→: CHANGE DISC  ·  ENTER: PLAY  ·  CONTROLS: REMAP KEYS & STICK",
             VIEW_W as i32 / 2,
             VIEW_H as i32 - 14,
             1,

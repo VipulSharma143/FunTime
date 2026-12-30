@@ -114,6 +114,31 @@ impl FrameBuffer {
         }
     }
 
+    pub fn draw_circle_ring_alpha(
+        &mut self,
+        cx: i32,
+        cy: i32,
+        r_outer: i32,
+        r_inner: i32,
+        color: u32,
+        alpha: f32,
+    ) {
+        let ro2 = r_outer * r_outer;
+        let ri2 = r_inner.max(0) * r_inner.max(0);
+        let c = unpack(color);
+        for dy in -r_outer..=r_outer {
+            let dy2 = dy * dy;
+            let py = cy + dy;
+            let max_dx = ((ro2 - dy2).max(0) as f32).sqrt().round() as i32;
+            for dx in -max_dx..=max_dx {
+                let d2 = dx * dx + dy2;
+                if d2 <= ro2 && d2 >= ri2 {
+                    self.blend_px(cx + dx, py, c[0], c[1], c[2], alpha);
+                }
+            }
+        }
+    }
+
     pub fn fill_ellipse_alpha(&mut self, cx: i32, cy: i32, rx: f32, ry: f32, color: u32, alpha: f32) {
         let iry = ry.ceil() as i32;
         for dy in -iry..=iry {
@@ -357,9 +382,6 @@ impl SoftwareRenderer {
                 Mode::GameOver => ui::draw_gameover_overlay(&mut self.fb, &mut self.buttons, hud),
                 Mode::Playing => {}
             }
-        }
-        if self.show_touch && hud.mode == Mode::Playing && !self.gfx_open {
-            ui::draw_touch_overlay(&mut self.fb);
         }
     }
 

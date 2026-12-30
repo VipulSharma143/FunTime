@@ -5,7 +5,7 @@ use macroquad::prelude::*;
 use pixel_raid_core::{GameSession, VIEW_H, VIEW_W};
 
 use audio::AudioPlayer;
-use input::{poll_app_input, viewport_rect};
+use input::{poll_app_input, viewport_rect, AppInputState};
 
 fn current_seed() -> u64 {
     ((macroquad::miniquad::date::now() * 1000.0) as u64) ^ 0x51A7_E1D9
@@ -36,13 +36,13 @@ pub async fn run_game() {
     let tex = Texture2D::from_rgba8(VIEW_W as u16, VIEW_H as u16, &session.fb.pixels);
     tex.set_filter(FilterMode::Nearest);
 
-    let mut fullscreen = false;
+    let mut input_state = AppInputState::default();
 
     loop {
         let dt_raw = get_frame_time();
         let vp = viewport_rect();
 
-        poll_app_input(&mut session, vp, &mut fullscreen);
+        poll_app_input(&mut session, vp, &mut input_state);
 
         let events = session.step_simulation(dt_raw);
         audio.process(events);

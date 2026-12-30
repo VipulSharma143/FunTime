@@ -1,4 +1,5 @@
 use crate::constants::{MAX_HP, VIEW_H, VIEW_W};
+use crate::controls::{TouchElement, TouchLayout, TouchVisualState};
 use crate::engine::RenderSnapshot;
 use crate::sprites::{icon_glyph, HERO_FACE_ICON};
 use crate::types::{GfxSettings, HudState, Mode, Preset, StageSummary, TimeMode, WeatherMode};
@@ -27,6 +28,21 @@ pub enum UiAction {
     CdLaunchDisc,
     ReplayBoot,
     EjectDisc,
+    OpenControls,
+    CloseControls,
+    ControlsPrevGame,
+    ControlsNextGame,
+    ControlsTabKeyboard,
+    ControlsTabTouch,
+    ControlsBindSlot { row: usize, alt: bool },
+    ControlsSwapKeysLR,
+    ControlsResetGame,
+    TouchSelectElement(TouchElement),
+    TouchScaleDelta(i8),
+    TouchScaleAllDelta(i8),
+    TouchSwapSides,
+    TouchSwapJumpFire,
+    TouchToggleInvertX,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -191,12 +207,13 @@ pub fn draw_title_overlay(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, hu
 
 pub fn draw_pause_overlay(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, hud: &HudState) {
     fb.fill_rect_alpha(0, 0, VIEW_W as i32, VIEW_H as i32, 0xFF06040E, 0.82);
-    fb.draw_text_centered_outlined("PAUSED", VIEW_W as i32 / 2, 46, 3, 0xFFFFE45C, 0xFFD13A2A);
-    fb.draw_text_centered(&format!("STAGE {:02} — TAKE A BREATH", hud.stage.max(1)), VIEW_W as i32 / 2, 78, 1, 0xFF94A3B8);
-    draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2, 102, 136, 20, "▶ RESUME", 0xFFFFD166, 0xFF8A4A10, 0xFF2A0D12, UiAction::Resume);
-    draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2, 128, 136, 20, "RESTART STAGE", 0xFF2B2450, 0xFF0C0918, 0xFFD9D4F5, UiAction::RestartStage);
-    draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2, 154, 136, 20, "QUIT TO TITLE", 0xFFFF6B7A, 0xFF6D0F24, 0xFF23050B, UiAction::ToTitle);
-    draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2, 180, 136, 20, "⏏ EJECT TO CD DECK", 0xFF1E3A5F, 0xFF091526, 0xFF67E8F9, UiAction::EjectDisc);
+    fb.draw_text_centered_outlined("PAUSED", VIEW_W as i32 / 2, 34, 3, 0xFFFFE45C, 0xFFD13A2A);
+    fb.draw_text_centered(&format!("STAGE {:02} — TAKE A BREATH", hud.stage.max(1)), VIEW_W as i32 / 2, 66, 1, 0xFF94A3B8);
+    draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2, 86, 140, 19, "▶ RESUME", 0xFFFFD166, 0xFF8A4A10, 0xFF2A0D12, UiAction::Resume);
+    draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2, 110, 140, 19, "⚙ CONTROLS", 0xFF1D4ED8, 0xFF0B1E4E, 0xFFE0F2FE, UiAction::OpenControls);
+    draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2, 134, 140, 19, "RESTART STAGE", 0xFF2B2450, 0xFF0C0918, 0xFFD9D4F5, UiAction::RestartStage);
+    draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2, 158, 140, 19, "QUIT TO TITLE", 0xFFFF6B7A, 0xFF6D0F24, 0xFF23050B, UiAction::ToTitle);
+    draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2, 182, 140, 19, "⏏ EJECT TO CD DECK", 0xFF1E3A5F, 0xFF091526, 0xFF67E8F9, UiAction::EjectDisc);
     fb.draw_text_centered("ESC/P: RESUME   R: RESTART   TAB: CD DECK   M: SOUND", VIEW_W as i32 / 2, 214, 1, 0xFF64748B);
 }
 
@@ -298,31 +315,91 @@ pub fn draw_gfx_menu(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, cursor:
     fb.draw_text_centered("CLICK ROWS OR ↑/↓ + ENTER · ESC TO CLOSE", VIEW_W as i32 / 2, my + mh - 14, 1, 0xFF64748B);
 }
 
-pub fn draw_touch_overlay(fb: &mut FrameBuffer) {
-    let pad_y = VIEW_H as i32 - 46;
-    fb.fill_rect_alpha(10, pad_y, 38, 36, 0xFF2B2450, 0.55);
-    fb.draw_rect_border(10, pad_y, 38, 36, 0xFF67E8F9);
-    fb.draw_text_centered("←", 29, pad_y + 14, 1, 0xFFFFFFFF);
+pub fn draw_touch_overlay(
+    fb: &mut FrameBuffer,
+    layout: &TouchLayout,
+    visual: &TouchVisualState,
+    selected: Option<TouchElement>,
+) {
+    // 1. Virtual 8-Way Analog Joystick
+    let sx = layout.stick.x.round() as i32;
+    let sy = layout.stick.y.round() as i32;
+    let sr = layout.radius(TouchElement::Stick).round() as i32;
+    let stick_sel = selected == Some(TouchElement::Stick);
 
-    fb.fill_rect_alpha(54, pad_y, 38, 36, 0xFF2B2450, 0.55);
-    fb.draw_rect_border(54, pad_y, 38, 36, 0xFF67E8F9);
-    fb.draw_text_centered("→", 73, pad_y + 14, 1, 0xFFFFFFFF);
+    fb.fill_circle_alpha(sx, sy, sr, 0xFF12162A, if visual.stick_active || stick_sel { 0.56 } else { 0.36 });
+    fb.draw_circle_ring_alpha(
+        sx,
+        sy,
+        sr,
+        sr - 2,
+        if stick_sel { 0xFFFFE45C } else if visual.stick_active { 0xFF67E8F9 } else { 0xFF4DE2FF },
+        if stick_sel || visual.stick_active { 0.92 } else { 0.65 },
+    );
+    // 8 directional aim ticks around outer base rim
+    for step in 0..8 {
+        let ang = step as f32 * std::f32::consts::FRAC_PI_4;
+        let tick_r = (sr - 5).max(4) as f32;
+        let tx = sx + (ang.cos() * tick_r).round() as i32;
+        let ty = sy + (ang.sin() * tick_r).round() as i32;
+        fb.fill_rect_alpha(tx - 1, ty - 1, 2, 2, 0xFF94A3B8, 0.72);
+    }
 
-    fb.fill_rect_alpha(98, pad_y - 10, 28, 22, 0xFF2B2450, 0.45);
-    fb.draw_rect_border(98, pad_y - 10, 28, 22, 0xFF67E8F9);
-    fb.draw_text_centered("↑", 112, pad_y - 2, 1, 0xFFFFFFFF);
+    // Inner draggable thumb puck
+    let knob_r = ((sr as f32) * 0.42).round().max(8.0) as i32;
+    let max_travel = (sr - knob_r / 2 - 2).max(4) as f32;
+    let kx = sx + (visual.stick_nx * max_travel).round() as i32;
+    let ky = sy + (visual.stick_ny * max_travel).round() as i32;
+    fb.fill_circle_alpha(kx, ky, knob_r, if visual.stick_active { 0xFF22D3EE } else { 0xFF2B355C }, if visual.stick_active { 0.85 } else { 0.72 });
+    fb.draw_circle_ring_alpha(kx, ky, knob_r, knob_r - 2, if visual.stick_active { 0xFFFFFFFF } else { 0xFF67E8F9 }, 0.90);
+    if stick_sel {
+        fb.draw_circle_ring_alpha(sx, sy, sr + 4, sr + 2, 0xFFFFE45C, 0.90);
+        fb.draw_text_centered_outlined("STICK", sx, sy - sr - 10, 1, 0xFFFFE45C, 0xFF06040E);
+    }
 
-    fb.fill_rect_alpha(98, pad_y + 15, 28, 22, 0xFF2B2450, 0.45);
-    fb.draw_rect_border(98, pad_y + 15, 28, 22, 0xFF94A3B8);
-    fb.draw_text_centered("↓", 112, pad_y + 23, 1, 0xFFFFFFFF);
+    // 2. Action Buttons (JUMP + FIRE)
+    draw_touch_action_circle(
+        fb,
+        layout.jump.x.round() as i32,
+        layout.jump.y.round() as i32,
+        layout.radius(TouchElement::Jump).round() as i32,
+        "JUMP",
+        0xFF1F86C9,
+        0xFF4DE2FF,
+        visual.jump_held,
+        selected == Some(TouchElement::Jump),
+    );
+    draw_touch_action_circle(
+        fb,
+        layout.fire.x.round() as i32,
+        layout.fire.y.round() as i32,
+        layout.radius(TouchElement::Fire).round() as i32,
+        "FIRE",
+        0xFFC01834,
+        0xFFFF5D6C,
+        visual.fire_held,
+        selected == Some(TouchElement::Fire),
+    );
+}
 
-    fb.fill_rect_alpha(VIEW_W as i32 - 96, pad_y, 40, 36, 0xFF1F86C9, 0.58);
-    fb.draw_rect_border(VIEW_W as i32 - 96, pad_y, 40, 36, 0xFF4DE2FF);
-    fb.draw_text_centered("JUMP", VIEW_W as i32 - 76, pad_y + 14, 1, 0xFFFFFFFF);
-
-    fb.fill_rect_alpha(VIEW_W as i32 - 48, pad_y, 38, 36, 0xFFC01834, 0.62);
-    fb.draw_rect_border(VIEW_W as i32 - 48, pad_y, 38, 36, 0xFFFF5D6C);
-    fb.draw_text_centered("FIRE", VIEW_W as i32 - 29, pad_y + 14, 1, 0xFFFFFFFF);
+#[allow(clippy::too_many_arguments)]
+fn draw_touch_action_circle(
+    fb: &mut FrameBuffer,
+    cx: i32,
+    cy: i32,
+    r: i32,
+    label: &str,
+    fill: u32,
+    rim: u32,
+    active: bool,
+    selected: bool,
+) {
+    fb.fill_circle_alpha(cx, cy, r, fill, if active { 0.84 } else { 0.52 });
+    fb.draw_circle_ring_alpha(cx, cy, r, r - 2, if selected { 0xFFFFE45C } else if active { 0xFFFFFFFF } else { rim }, 0.90);
+    if selected {
+        fb.draw_circle_ring_alpha(cx, cy, r + 4, r + 2, 0xFFFFE45C, 0.90);
+    }
+    fb.draw_text_centered_outlined(label, cx, cy - 3, 1, 0xFFFFFFFF, 0xFF06040E);
 }
 
 pub fn cycle_gfx_row(gfx: &mut GfxSettings, row: usize) {
