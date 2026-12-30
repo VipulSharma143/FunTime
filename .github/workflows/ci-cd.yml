@@ -254,93 +254,6 @@ jobs:
             dist-windows/Funtime-Windows-x64-Setup.exe
             dist-windows/Funtime-Windows-x64-Portable.zip
 
-  build-macos:
-    name: Build macOS (Apple Silicon & Intel DMG + App + Portable)
-    needs: [version-gate, test, build-web]
-    if: needs.version-gate.outputs.should_build == 'true'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Sync version from CHANGELOG.md
-        run: bash pixel-raid-rust/scripts/sync-version.sh
-
-      - name: Download prebuilt WebAssembly assets
-        uses: actions/download-artifact@v4
-        with:
-          name: funtime-web-wasm
-          path: dist-web-in
-
-      - name: Stage WebAssembly assets into web directory
-        run: unzip -oq dist-web-in/Funtime-Web-WASM.zip -d pixel-raid-rust/web
-
-      - name: Install Rust macOS Apple Silicon & Intel targets
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-
-      - name: Cache Rust workspace
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: pixel-raid-rust -> target
-
-      - name: Import Apple Developer signing certificate if configured
-        env:
-          MACOS_SIGNING_CERT_P12: ${{ secrets.MACOS_SIGNING_CERT_P12 }}
-          MACOS_SIGNING_CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
-        run: |
-          if [[ -z "${MACOS_SIGNING_CERT_P12:-}" ]]; then
-            echo "Note: MACOS_SIGNING_CERT_P12 secret not set; skipping Apple certificate import (DMG will be unsigned)."
-            exit 0
-          fi
-          KEYCHAIN_PATH="$RUNNER_TEMP/funtime-build.keychain-db"
-          CERT_PATH="$RUNNER_TEMP/cert.p12"
-          echo "$MACOS_SIGNING_CERT_P12" | base64 --decode > "$CERT_PATH"
-          security create-keychain -p "ci-temp-pass" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "ci-temp-pass" "$KEYCHAIN_PATH"
-          security import "$CERT_PATH" -P "$MACOS_SIGNING_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "ci-temp-pass" "$KEYCHAIN_PATH"
-          security list-keychains -d user -s "$KEYCHAIN_PATH"
-          rm -f "$CERT_PATH"
-
-      - name: Package macOS Apple Silicon (ARM64) and Intel (x64) DMGs & Portable tarballs
-        env:
-          OUT_DIR: ${{ github.workspace }}/dist-macos
-          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          V="${{ needs.version-gate.outputs.version }}"
-          bash pixel-raid-rust/scripts/package-macos.sh aarch64-apple-darwin "$V"
-          bash pixel-raid-rust/scripts/package-macos.sh x86_64-apple-darwin "$V"
-
-      - name: Validate macOS app bundles and CLI binaries
-        run: |
-          for arch in arm64 x64; do
-            APP="${{ github.workspace }}/dist-macos/macos-$arch/Funtime.app"
-            test -f "$APP/Contents/MacOS/Funtime"
-            test -f "$APP/Contents/Resources/funtime.icns"
-            file "$APP/Contents/MacOS/Funtime"
-            "$APP/Contents/MacOS/funtime" version
-          done
-
-      - name: Clean up temporary Apple signing keychain
-        if: always()
-        run: |
-          security delete-keychain "$RUNNER_TEMP/funtime-build.keychain-db" >/dev/null 2>&1 || true
-          rm -f "$RUNNER_TEMP/cert.p12"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: funtime-macos
-          path: |
-            dist-macos/Funtime-macOS-AppleSilicon.dmg
-            dist-macos/Funtime-macOS-AppleSilicon-Portable.tar.gz
-            dist-macos/Funtime-macOS-Intel.dmg
-            dist-macos/Funtime-macOS-Intel-Portable.tar.gz
-
   build-linux:
     name: Build Linux x64 (AppImage + DEB + Portable)
     needs: [version-gate, test, build-web]
@@ -519,11 +432,12 @@ jobs:
 
   release:
     name: Publish Funtime GitHub Release
-    needs: [version-gate, build-windows, build-macos, build-linux, build-web, build-android]
+    needs: [version-gate, build-windows, build-linux, build-web, build-android]
     if: needs.version-gate.outputs.should_release == 'true'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v4
 
@@ -549,3 +463,11 @@ jobs:
           body_path: release-assets/release-notes/release_notes.md
           files: publish/*
           make_latest: true
+
+      - name: Dispatch separate macOS release job (non-blocking)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${{ needs.version-gate.outputs.version }}"
+          gh workflow run macos-release.yml -f tag="v${V}" || \
+            echo "Notice: auto-dispatching macos-release.yml failed; trigger 'Funtime macOS Release' manually from Actions."

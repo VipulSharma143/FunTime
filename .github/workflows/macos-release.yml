@@ -1,0 +1,156 @@
+name: Funtime macOS Release (Optional / Separate)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach macOS assets to (leave empty to use CHANGELOG.md version)"
+        required: false
+        type: string
+        default: ""
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-macos:
+    name: Build macOS (Apple Silicon & Intel DMG + App + Portable)
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sync version and resolve target release tag
+        id: meta
+        run: |
+          bash pixel-raid-rust/scripts/sync-version.sh
+          TAG_IN="${{ inputs.tag }}"
+          if [[ -n "$TAG_IN" ]]; then
+            VER="${TAG_IN#v}"
+            VER="${VER#V}"
+            TAG="v${VER}"
+          else
+            VER="$(grep -m1 -oE '^##[[:space:]]+\[?v?[0-9]+\.[0-9]+\.[0-9]+\]?' CHANGELOG.md | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
+            TAG="v${VER}"
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Target release: Funtime $TAG (version $VER)"
+
+      - name: Install Rust macOS Apple Silicon, Intel, and WASM targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,wasm32-unknown-unknown
+
+      - name: Cache Rust workspace
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pixel-raid-rust -> target
+
+      - name: Fetch prebuilt WebAssembly bundle or build locally
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1 && \
+             gh release download "$TAG" -p "Funtime-Web-WASM.zip" -D dist-web-in >/dev/null 2>&1; then
+            unzip -oq dist-web-in/Funtime-Web-WASM.zip -d pixel-raid-rust/web
+          else
+            (cd pixel-raid-rust && cargo build -p pixel_raid_app --bin pixel-raid-app --target wasm32-unknown-unknown --release --quiet && cp target/wasm32-unknown-unknown/release/pixel-raid-app.wasm web/pixel_raid_app.wasm)
+          fi
+
+      - name: Import Apple Developer signing certificate if configured
+        env:
+          MACOS_SIGNING_CERT_P12: ${{ secrets.MACOS_SIGNING_CERT_P12 }}
+          MACOS_SIGNING_CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
+        run: |
+          if [[ -z "${MACOS_SIGNING_CERT_P12:-}" ]]; then
+            echo "Note: MACOS_SIGNING_CERT_P12 secret not set; skipping Apple certificate import (DMG will be unsigned)."
+            exit 0
+          fi
+          KEYCHAIN_PATH="$RUNNER_TEMP/funtime-build.keychain-db"
+          CERT_PATH="$RUNNER_TEMP/cert.p12"
+          echo "$MACOS_SIGNING_CERT_P12" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "ci-temp-pass" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "ci-temp-pass" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$MACOS_SIGNING_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "ci-temp-pass" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+          rm -f "$CERT_PATH"
+
+      - name: Package macOS Apple Silicon (ARM64) and Intel (x64) DMGs & Portable tarballs
+        env:
+          OUT_DIR: ${{ github.workspace }}/dist-macos
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          V="${{ steps.meta.outputs.version }}"
+          bash pixel-raid-rust/scripts/package-macos.sh aarch64-apple-darwin "$V"
+          bash pixel-raid-rust/scripts/package-macos.sh x86_64-apple-darwin "$V"
+
+      - name: Validate macOS app bundles, architectures, and CLI binary
+        run: |
+          HOST_ARCH="$(uname -m)"
+          for arch in arm64 x64; do
+            APP="${{ github.workspace }}/dist-macos/macos-$arch/Funtime.app"
+            test -f "$APP/Contents/MacOS/Funtime"
+            test -f "$APP/Contents/Resources/funtime.icns"
+            plutil -lint "$APP/Contents/Info.plist"
+            file "$APP/Contents/MacOS/Funtime"
+            if [[ "$arch" == "arm64" && "$HOST_ARCH" == "arm64" ]] || [[ "$arch" == "x64" && "$HOST_ARCH" == "x86_64" ]]; then
+              "$APP/Contents/MacOS/funtime" version
+            elif [[ "$arch" == "x64" ]] && /usr/bin/arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
+              /usr/bin/arch -x86_64 "$APP/Contents/MacOS/funtime" version
+            fi
+          done
+
+      - name: Attach macOS assets and refresh manifest.json / SHA256SUMS on existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          VER="${{ steps.meta.outputs.version }}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Notice: GitHub Release $TAG does not exist yet; skipping release upload (artifacts still attached to workflow run)."
+            exit 0
+          fi
+
+          mkdir -p release-sync
+          gh release download "$TAG" --dir release-sync || true
+          rm -f release-sync/SHA256SUMS release-sync/manifest.json
+
+          cp dist-macos/Funtime-macOS-AppleSilicon.dmg release-sync/
+          cp dist-macos/Funtime-macOS-AppleSilicon-Portable.tar.gz release-sync/
+          cp dist-macos/Funtime-macOS-Intel.dmg release-sync/
+          cp dist-macos/Funtime-macOS-Intel-Portable.tar.gz release-sync/
+
+          bash scripts/gen-release-manifest.sh --version "$VER" --tag "$TAG" --assets-dir release-sync --out-dir release-sync
+          (cd release-sync && if command -v sha256sum >/dev/null 2>&1; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi)
+
+          gh release upload "$TAG" \
+            release-sync/Funtime-macOS-AppleSilicon.dmg \
+            release-sync/Funtime-macOS-AppleSilicon-Portable.tar.gz \
+            release-sync/Funtime-macOS-Intel.dmg \
+            release-sync/Funtime-macOS-Intel-Portable.tar.gz \
+            release-sync/SHA256SUMS \
+            release-sync/manifest.json \
+            --clobber
+
+      - name: Clean up temporary Apple signing keychain
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/funtime-build.keychain-db" >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/cert.p12"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: funtime-macos
+          path: |
+            dist-macos/Funtime-macOS-AppleSilicon.dmg
+            dist-macos/Funtime-macOS-AppleSilicon-Portable.tar.gz
+            dist-macos/Funtime-macOS-Intel.dmg
+            dist-macos/Funtime-macOS-Intel-Portable.tar.gz

@@ -1,6 +1,8 @@
 # Release & Distribution Guide
 
-**Funtime** builds and distributes all cross-platform packages using **GitHub Actions** and **GitHub Releases** (`.github/workflows/ci-cd.yml`).
+**Funtime** builds and distributes packages using **GitHub Actions** and **GitHub Releases**:
+- [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml): Immediately builds and publishes **Windows, Linux, Android APK, and Web** plus `SHA256SUMS` and `manifest.json`, and dispatches the macOS job asynchronously so macOS runner queue congestion never blocks other platforms.
+- [`.github/workflows/macos-release.yml`](.github/workflows/macos-release.yml): Runs on `macos-latest`, validates Apple Silicon & Intel `.dmg`/`.app`/Portable builds, attaches them to the release (`--clobber`), and refreshes `SHA256SUMS` & `manifest.json`. Can also be retried manually anytime from the **Actions** tab.
 
 ---
 
@@ -10,10 +12,10 @@
 
 1. Bump the version in `CHANGELOG.md` (or run `sync-version.ps1` / `sync-version.sh`):
    ```powershell
-   .\pixel-raid-rust\scripts\sync-version.ps1 0.0.2 -Notes "Summary of player-facing changes."
+   .\pixel-raid-rust\scripts\sync-version.ps1 0.0.4 -Notes "Summary of player-facing changes."
    ```
    ```bash
-   ./pixel-raid-rust/scripts/sync-version.sh 0.0.2 "Summary of player-facing changes."
+   ./pixel-raid-rust/scripts/sync-version.sh 0.0.4 "Summary of player-facing changes."
    ```
 2. This automatically synchronizes:
    - `pixel-raid-rust/Cargo.toml` (`[workspace.package].version`)
@@ -23,7 +25,7 @@
 
 3. Push to `main`:
    - If `v<version>` tag **already exists** on `origin`, CI validates tests (`test` job) and skips creating duplicate releases.
-   - If `v<version>` tag is **new**, CI runs all platform build & validation jobs (`build-web`, `build-windows`, `build-macos`, `build-linux`, `build-android`), generates `SHA256SUMS` and `manifest.json`, and publishes a new **GitHub Release** titled **`Funtime v<version>`**.
+   - If `v<version>` tag is **new**, `ci-cd.yml` runs `build-web`, `build-windows`, `build-linux`, and `build-android`, generates `SHA256SUMS` and `manifest.json`, publishes **`Funtime v<version>`** right away, and dispatches `macos-release.yml` to attach macOS assets when ready.
 
 ---
 
