@@ -2,7 +2,7 @@
 
 **Funtime** builds and distributes packages using **GitHub Actions** and **GitHub Releases**:
 - [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml): Immediately builds and publishes **Windows, Linux, Android APK, and Web** plus `SHA256SUMS` and `manifest.json`, and dispatches the macOS job asynchronously so macOS runner queue congestion never blocks other platforms.
-- [`.github/workflows/macos-release.yml`](.github/workflows/macos-release.yml): Runs on `macos-latest`, validates Apple Silicon & Intel `.dmg`/`.app`/Portable builds, attaches them to the release (`--clobber`), and refreshes `SHA256SUMS` & `manifest.json`. Can also be retried manually anytime from the **Actions** tab.
+- [`.github/workflows/macos-release.yml`](.github/workflows/macos-release.yml): Runs on `macos-latest`, validates Apple Silicon & Intel `.dmg`/`.app` builds, attaches them to the release (`--clobber`), and refreshes `SHA256SUMS` & `manifest.json`. Can also be retried manually anytime from the **Actions** tab.
 
 ---
 
@@ -33,17 +33,12 @@
 
 | Asset Filename | Platform / Arch | Validation in CI |
 | :--- | :--- | :--- |
-| `Funtime-Windows-x64-Setup.exe` | Windows x64 | Silent install (`/VERYSILENT`), Start Menu shortcut check, `funtime.exe version`, silent uninstall check |
-| `Funtime-Windows-x64-Portable.zip` | Windows x64 | Archive extraction & `funtime.exe version` / `help` execution |
+| `Funtime-Windows-x64-Setup.exe` | Windows x64 | Silent install (`/VERYSILENT`), Start Menu shortcut check, `funtime.exe version` / `help`, silent uninstall check |
 | `Funtime-macOS-AppleSilicon.dmg` | macOS arm64 | `plutil -lint Info.plist`, `file` binary arch verify, `hdiutil verify` |
-| `Funtime-macOS-AppleSilicon-Portable.tar.gz` | macOS arm64 | Bundle + CLI sanity checks |
 | `Funtime-macOS-Intel.dmg` | macOS x64 | `plutil -lint Info.plist`, `file` binary arch verify, `hdiutil verify` |
-| `Funtime-macOS-Intel-Portable.tar.gz` | macOS x64 | Bundle + CLI sanity checks |
 | `Funtime-Linux-x64.AppImage` | Linux x64 (Ubuntu 22.04 baseline) | `--appimage-extract-and-run version` execution test |
 | `Funtime-Linux-x64.deb` | Linux x64 (`amd64`) | `sudo dpkg -i`, `/usr/bin/funtime version`, `.desktop`/icon checks, `sudo dpkg -r` |
-| `Funtime-Linux-x64-Portable.tar.gz` | Linux x64 | Binary + resource staging check |
-| `Funtime-Android.apk` (or `Funtime-Android-debug.apk`) | Android (`arm64-v8a`, `armeabi-v7a`, `x86_64`) | `aapt2 dump badging` (`application-label:'Funtime'`), `apksigner verify --verbose`, NDK `.so` check |
-| `Funtime-Web-WASM.zip` | Web (`wasm32`) | Compiled `--bin pixel-raid-app` release WASM |
+| `Funtime.apk` *(or `Funtime-Android-debug.apk` if keystore secrets unset)* | Android (`arm64-v8a`, `armeabi-v7a`, `x86_64`) | `aapt2 dump badging` (`application-label:'Funtime'`), `apksigner verify --verbose`, NDK `.so` check |
 | `SHA256SUMS` | All | Verified via `sha256sum -c SHA256SUMS` before release creation |
 | `manifest.json` | All | Consumed by `scripts/install.sh`, `scripts/install.ps1`, and `funtime update` |
 
@@ -53,15 +48,28 @@
 
 Never commit keystores, certificates, or passwords into the repository. Configure these GitHub Secrets to enable production signing:
 
-### Android Production APK Signing
-If omitted, CI produces `Funtime-Android-debug.apk` (with `--release` native Rust libraries + debug certificate so Android devices can install it immediately; clearly labeled `-debug`). Configure all four secrets below to produce **`Funtime-Android.apk`** with production release signing:
+### Android Production APK Signing (`Funtime.apk`)
+If omitted, Android falls back to `Funtime-Android-debug.apk` (with `--release` native Rust libraries + Android's debug certificate so devices can still install & test). To produce production-signed **`Funtime.apk`** cleanly on every release:
+
+1. Generate one permanent `.jks` keystore outside the git repo:
+   ```powershell
+   # Windows PowerShell (uses installed JDK keytool)
+   keytool -genkey -v -keystore "$HOME\funtime-release.jks" -keyalg RSA -keysize 2048 -validity 10000 -alias funtime
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\funtime-release.jks")) | Set-Clipboard
+   ```
+   ```bash
+   # macOS / Linux
+   keytool -genkey -v -keystore ~/funtime-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias funtime
+   base64 -w0 ~/funtime-release.jks   # (macOS: base64 -i ~/funtime-release.jks | tr -d '\n')
+   ```
+2. Add these 4 repository secrets under **Settings → Secrets and variables → Actions**:
 
 | Secret Name | Value |
 | :--- | :--- |
-| `ANDROID_KEYSTORE_BASE64` | Base64-encoded `.jks` or `.keystore` file (`base64 -w0 release.jks`) |
-| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
-| `ANDROID_KEY_ALIAS` | Signing key alias |
-| `ANDROID_KEY_PASSWORD` | Key password |
+| `ANDROID_KEYSTORE_BASE64` | Base64 string copied above |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore password you entered |
+| `ANDROID_KEY_ALIAS` | `funtime` (matching `-alias`) |
+| `ANDROID_KEY_PASSWORD` | Key password you entered |
 
 > Keep the same keystore permanently for future releases so Android devices can upgrade in-place over previous versions.
 

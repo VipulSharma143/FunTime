@@ -48,17 +48,11 @@ jobs:
         with:
           workspaces: pixel-raid-rust -> target
 
-      - name: Fetch prebuilt WebAssembly bundle or build locally
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Build WebAssembly bundle for macOS app web fallback
+        working-directory: pixel-raid-rust
         run: |
-          TAG="${{ steps.meta.outputs.tag }}"
-          if gh release view "$TAG" >/dev/null 2>&1 && \
-             gh release download "$TAG" -p "Funtime-Web-WASM.zip" -D dist-web-in >/dev/null 2>&1; then
-            unzip -oq dist-web-in/Funtime-Web-WASM.zip -d pixel-raid-rust/web
-          else
-            (cd pixel-raid-rust && cargo build -p pixel_raid_app --bin pixel-raid-app --target wasm32-unknown-unknown --release --quiet && cp target/wasm32-unknown-unknown/release/pixel-raid-app.wasm web/pixel_raid_app.wasm)
-          fi
+          cargo build -p pixel_raid_app --bin pixel-raid-app --target wasm32-unknown-unknown --release --quiet
+          cp target/wasm32-unknown-unknown/release/pixel-raid-app.wasm web/pixel_raid_app.wasm
 
       - name: Import Apple Developer signing certificate if configured
         env:
@@ -124,18 +118,14 @@ jobs:
           rm -f release-sync/SHA256SUMS release-sync/manifest.json
 
           cp dist-macos/Funtime-macOS-AppleSilicon.dmg release-sync/
-          cp dist-macos/Funtime-macOS-AppleSilicon-Portable.tar.gz release-sync/
           cp dist-macos/Funtime-macOS-Intel.dmg release-sync/
-          cp dist-macos/Funtime-macOS-Intel-Portable.tar.gz release-sync/
 
           bash scripts/gen-release-manifest.sh --version "$VER" --tag "$TAG" --assets-dir release-sync --out-dir release-sync
           (cd release-sync && if command -v sha256sum >/dev/null 2>&1; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi)
 
           gh release upload "$TAG" \
             release-sync/Funtime-macOS-AppleSilicon.dmg \
-            release-sync/Funtime-macOS-AppleSilicon-Portable.tar.gz \
             release-sync/Funtime-macOS-Intel.dmg \
-            release-sync/Funtime-macOS-Intel-Portable.tar.gz \
             release-sync/SHA256SUMS \
             release-sync/manifest.json \
             --clobber
@@ -151,6 +141,4 @@ jobs:
           name: funtime-macos
           path: |
             dist-macos/Funtime-macOS-AppleSilicon.dmg
-            dist-macos/Funtime-macOS-AppleSilicon-Portable.tar.gz
             dist-macos/Funtime-macOS-Intel.dmg
-            dist-macos/Funtime-macOS-Intel-Portable.tar.gz

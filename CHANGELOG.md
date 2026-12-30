@@ -2,6 +2,12 @@
 
 All notable player-facing updates to **Funtime** are documented in this file.
 
+## [0.0.4] - 2026-12-30
+### Improved
+- **Streamlined Setup-Only Releases:** Removed redundant `.zip` and `.tar.gz` archive clutter so each platform ships clean, ready-to-run downloads (`Funtime-Windows-x64-Setup.exe`, `Funtime-Linux-x64.AppImage`, `Funtime-Linux-x64.deb`, macOS `.dmg`, and `Funtime.apk` when Android release signing is configured).
+- **Direct Installer-Based Terminal Updates:** Both the one-command terminal installers and `funtime update` now install and update directly using each platform's verified native installer (`Setup.exe` on Windows, `AppImage` on Linux, `.dmg` on macOS) without separate archive downloads.
+- **Faster Non-Blocking Releases:** Separated the macOS build workflow so Windows, Linux, Android, and Web releases publish immediately even when GitHub's macOS runners are queued.
+
 ## [0.0.3] - 2026-12-30
 ### Added
 - **Android Virtual Analog Joystick:** Smooth 8-directional thumb joystick for running and aiming across all angles (Up, Down, Left, Right, and all four diagonals) alongside responsive multi-touch **JUMP** and **FIRE** buttons.

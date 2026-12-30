@@ -2,7 +2,8 @@ param(
     [string]$Version = "",
     [string]$OutDir = "",
     [switch]$SkipWeb,
-    [switch]$SkipInstaller
+    [switch]$SkipInstaller,
+    [switch]$PortableZip
 )
 
 $ErrorActionPreference = "Stop"
@@ -75,27 +76,29 @@ try {
         }
     }
 
-    $portableZip = Join-Path $OutDir "Funtime-Windows-x64-Portable.zip"
-    if (Test-Path $portableZip) { Remove-Item $portableZip -Force }
+    if ($PortableZip) {
+        $portableZipPath = Join-Path $OutDir "Funtime-Windows-x64-Portable.zip"
+        if (Test-Path $portableZipPath) { Remove-Item $portableZipPath -Force }
 
-    Add-Type -AssemblyName System.IO.Compression
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = [System.IO.Compression.ZipFile]::Open($portableZip, [System.IO.Compression.ZipArchiveMode]::Create)
-    try {
-        $stagePrefixLen = $StageDir.TrimEnd('\', '/').Length + 1
-        Get-ChildItem -Path $StageDir -Recurse -File | ForEach-Object {
-            $rel = $_.FullName.Substring($stagePrefixLen).Replace('\', '/')
-            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                $zip,
-                $_.FullName,
-                $rel,
-                [System.IO.Compression.CompressionLevel]::Optimal
-            ) | Out-Null
+        Add-Type -AssemblyName System.IO.Compression
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip = [System.IO.Compression.ZipFile]::Open($portableZipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $stagePrefixLen = $StageDir.TrimEnd('\', '/').Length + 1
+            Get-ChildItem -Path $StageDir -Recurse -File | ForEach-Object {
+                $rel = $_.FullName.Substring($stagePrefixLen).Replace('\', '/')
+                [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                    $zip,
+                    $_.FullName,
+                    $rel,
+                    [System.IO.Compression.CompressionLevel]::Optimal
+                ) | Out-Null
+            }
+        } finally {
+            $zip.Dispose()
         }
-    } finally {
-        $zip.Dispose()
+        Write-Host "Created optional portable package: $portableZipPath"
     }
-    Write-Host "Created portable package: $portableZip"
 
     if (-not $SkipInstaller) {
         $iscc = $null

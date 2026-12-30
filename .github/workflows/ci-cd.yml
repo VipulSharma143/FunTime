@@ -168,7 +168,7 @@ jobs:
           path: dist-web/Funtime-Web-WASM.zip
 
   build-windows:
-    name: Build Windows x64 (Setup EXE + Portable ZIP)
+    name: Build Windows x64 Setup EXE
     needs: [version-gate, test, build-web]
     if: needs.version-gate.outputs.should_build == 'true'
     runs-on: windows-latest
@@ -205,7 +205,7 @@ jobs:
             choco install innosetup --no-progress -y
           }
 
-      - name: Build and package Windows x64 Setup EXE and Portable ZIP
+      - name: Build and package Windows x64 Setup EXE
         shell: pwsh
         run: |
           ./pixel-raid-rust/scripts/package-windows.ps1 `
@@ -213,24 +213,12 @@ jobs:
             -OutDir "${{ github.workspace }}/dist-windows" `
             -SkipWeb
 
-      - name: Validate Windows installer, shortcuts, uninstall, and portable CLI
+      - name: Validate Windows installer, shortcuts, uninstall, and CLI
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $setupExe = "${{ github.workspace }}/dist-windows/Funtime-Windows-x64-Setup.exe"
-          $portableZip = "${{ github.workspace }}/dist-windows/Funtime-Windows-x64-Portable.zip"
           if (-not (Test-Path $setupExe)) { throw "Missing $setupExe" }
-          if (-not (Test-Path $portableZip)) { throw "Missing $portableZip" }
-
-          # Validate portable archive runs CLI without Rust
-          $portTmp = "${{ runner.temp }}/funtime-portable-test"
-          Expand-Archive -Path $portableZip -DestinationPath $portTmp -Force
-          if (-not (Test-Path "$portTmp/Funtime.exe")) { throw "Portable ZIP missing Funtime.exe" }
-          if (-not (Test-Path "$portTmp/bin/funtime.exe")) { throw "Portable ZIP missing bin/funtime.exe" }
-          & "$portTmp/bin/funtime.exe" version
-          if ($LASTEXITCODE -ne 0) { throw "Portable funtime.exe version failed" }
-          & "$portTmp/bin/funtime.exe" help | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "Portable funtime.exe help failed" }
 
           # Validate unattended Inno Setup installation and uninstallation
           Start-Process -FilePath $setupExe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -NoNewWindow
@@ -244,15 +232,15 @@ jobs:
           if (-not (Test-Path $uninsExe)) { throw "Installer did not create $uninsExe" }
           & $installedCli version
           if ($LASTEXITCODE -ne 0) { throw "Installed funtime.exe version check failed" }
+          & $installedCli help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Installed funtime.exe help check failed" }
           Start-Process -FilePath $uninsExe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -NoNewWindow
           if (Test-Path $installedApp) { throw "Uninstaller left $installedApp behind" }
 
       - uses: actions/upload-artifact@v4
         with:
           name: funtime-windows-x64
-          path: |
-            dist-windows/Funtime-Windows-x64-Setup.exe
-            dist-windows/Funtime-Windows-x64-Portable.zip
+          path: dist-windows/Funtime-Windows-x64-Setup.exe
 
   build-linux:
     name: Build Linux x64 (AppImage + DEB + Portable)
@@ -279,7 +267,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -qq -y \
             libasound2-dev libx11-dev libxi-dev libxcursor-dev libgl1-mesa-dev libudev-dev pkg-config \
-            desktop-file-utils file dpkg-dev
+            desktop-file-utils file dpkg-dev squashfs-tools
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -289,7 +277,7 @@ jobs:
         with:
           workspaces: pixel-raid-rust -> target
 
-      - name: Build and package Linux AppImage, DEB, and Portable tarball
+      - name: Build and package Linux AppImage and DEB
         env:
           OUT_DIR: ${{ github.workspace }}/dist-linux
         run: bash pixel-raid-rust/scripts/package-linux.sh "${{ needs.version-gate.outputs.version }}"
@@ -317,7 +305,6 @@ jobs:
           path: |
             dist-linux/Funtime-Linux-x64.AppImage
             dist-linux/Funtime-Linux-x64.deb
-            dist-linux/Funtime-Linux-x64-Portable.tar.gz
 
   build-android:
     name: Build Android APK
@@ -401,10 +388,10 @@ jobs:
           mkdir -p ../../dist-android
           if [[ "${{ steps.ks.outputs.signed }}" == "true" ]]; then
             gradle assembleRelease --no-daemon --console=plain
-            APK_OUT="../../dist-android/Funtime-Android.apk"
+            APK_OUT="../../dist-android/Funtime.apk"
             cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
           else
-            echo "Notice: ANDROID_KEYSTORE_BASE64 not configured; building installable debug-signed APK with release native libs."
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not configured — building installable Funtime-Android-debug.apk (with release native libs). Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD in GitHub Secrets to publish production-signed Funtime.apk."
             gradle assembleDebug --no-daemon --console=plain
             APK_OUT="../../dist-android/Funtime-Android-debug.apk"
             cp app/build/outputs/apk/debug/app-debug.apk "$APK_OUT"
@@ -445,11 +432,11 @@ jobs:
         with:
           path: release-assets
 
-      - name: Collect validated assets and generate SHA256SUMS & manifest.json
+      - name: Collect validated setups and generate SHA256SUMS & manifest.json
         run: |
           V="${{ needs.version-gate.outputs.version }}"
           mkdir -p publish
-          find release-assets -type f ! -name 'release_notes.md' -exec mv {} publish/ \;
+          find release-assets -type f \( -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.dmg' -o -name '*.apk' \) -exec mv {} publish/ \;
           bash scripts/gen-release-manifest.sh --version "$V" --tag "v$V" --assets-dir publish --out-dir publish
           (cd publish && sha256sum -c SHA256SUMS)
           cat publish/manifest.json
@@ -469,5 +456,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           V="${{ needs.version-gate.outputs.version }}"
-          gh workflow run macos-release.yml -f tag="v${V}" || \
+          gh workflow run macos-release.yml -R "${{ github.repository }}" -f tag="v${V}" || \
             echo "Notice: auto-dispatching macos-release.yml failed; trigger 'Funtime macOS Release' manually from Actions."

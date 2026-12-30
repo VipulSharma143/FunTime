@@ -82,13 +82,9 @@ else
   echo "Note: MACOS_SIGNING_IDENTITY not set; building unsigned Funtime.app (ad-hoc / unsigned)."
 fi
 
-# Portable archive (Funtime.app + funtime CLI binary)
+# Copy CLI binary for DMG stage validation & direct use
 cp "$CLI_BIN" "$STAGE_DIR/funtime"
 chmod +x "$STAGE_DIR/funtime"
-PORTABLE_TAR="$OUT_DIR/Funtime-macOS-${ARCH_LABEL}-Portable.tar.gz"
-rm -f "$PORTABLE_TAR"
-tar -C "$STAGE_DIR" -czf "$PORTABLE_TAR" Funtime.app funtime
-echo "Created macOS portable tarball: $PORTABLE_TAR"
 
 # DMG creation
 DMG_STAGE="$OUT_DIR/dmg-stage-$ARCH_SHORT"

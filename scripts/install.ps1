@@ -21,7 +21,7 @@ if ($runtimeArch -eq "X64" -or $archRaw -eq "AMD64") {
     $HostOs = "windows"
     $HostArch = "x64"
 } else {
-    Exit-FuntimeError "Unsupported Windows architecture '$runtimeArch' ($archRaw). Funtime currently provides precompiled binaries for 64-bit Windows (x64)."
+    Exit-FuntimeError "Unsupported Windows architecture '$runtimeArch' ($archRaw). Funtime currently provides precompiled setup installers for 64-bit Windows (x64)."
 }
 
 # 2. Prepare separated user directories (never deletes user saves in DataDir)
@@ -83,9 +83,9 @@ if ($Manifest.product -ne "Funtime") {
     Exit-FuntimeError "Release manifest product mismatch (got '$($Manifest.product)')."
 }
 
-$Asset = $Manifest.assets | Where-Object { $_.os -eq $HostOs -and $_.arch -eq $HostArch -and $_.format -eq "portable-zip" } | Select-Object -First 1
+$Asset = $Manifest.assets | Where-Object { $_.os -eq $HostOs -and $_.arch -eq $HostArch -and $_.format -eq "installer-exe" } | Select-Object -First 1
 if ($null -eq $Asset) {
-    Exit-FuntimeError "Release $($Manifest.tag) does not contain a compatible Windows x64 portable package."
+    Exit-FuntimeError "Release $($Manifest.tag) does not contain a compatible Windows x64 Setup installer."
 }
 
 $ExpectedPrefix = "https://github.com/$RepoOwner/$RepoName/releases/download/"
@@ -112,101 +112,45 @@ if ((Test-Path $StateFile) -and (Test-Path $GuiExe) -and (Test-Path $CliExe)) {
 }
 
 if ($NeedInstall) {
-    $ArchivePath = Join-Path $CacheDir $Asset.filename
+    $SetupPath = Join-Path $CacheDir $Asset.filename
     $HaveCached = $false
-    if (Test-Path $ArchivePath) {
-        $CachedSha = (Get-FileHash -Path $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if (Test-Path $SetupPath) {
+        $CachedSha = (Get-FileHash -Path $SetupPath -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($CachedSha -eq $ExpectedSha) {
             $HaveCached = $true
-            Write-Host "Using verified cached archive: $($Asset.filename)"
+            Write-Host "Using verified cached installer: $($Asset.filename)"
         } else {
-            Remove-Item $ArchivePath -Force
+            Remove-Item $SetupPath -Force
         }
     }
 
     if (-not $HaveCached) {
         Write-Host "Downloading $($Asset.filename) (v$($Manifest.version))..."
-        Invoke-SafeDownload -Url $Asset.url -DestPath $ArchivePath
-        $ActualSha = (Get-FileHash -Path $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+        Invoke-SafeDownload -Url $Asset.url -DestPath $SetupPath
+        $ActualSha = (Get-FileHash -Path $SetupPath -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($ActualSha -ne $ExpectedSha) {
-            Remove-Item $ArchivePath -Force -ErrorAction SilentlyContinue
+            Remove-Item $SetupPath -Force -ErrorAction SilentlyContinue
             Exit-FuntimeError "SHA-256 mismatch for $($Asset.filename)! Expected $ExpectedSha, got $ActualSha."
         }
     }
     Write-Host "Verified SHA-256: $ExpectedSha"
-
-    # 4. Path-traversal-safe ZIP inspection and staged extraction
-    Add-Type -AssemblyName System.IO.Compression
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $StageDir = Join-Path $TmpDir "stage"
-    if (Test-Path $StageDir) { Remove-Item $StageDir -Recurse -Force }
-    New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
-
-    $StageFull = [System.IO.Path]::GetFullPath($StageDir)
-    $Zip = [System.IO.Compression.ZipFile]::OpenRead($ArchivePath)
-    try {
-        foreach ($entry in $Zip.Entries) {
-            $name = $entry.FullName.Replace('/', [System.IO.Path]::DirectorySeparatorChar)
-            if ($name.Contains("..") -or [System.IO.Path]::IsPathRooted($name)) {
-                Exit-FuntimeError "Refusing unsafe ZIP entry path: $($entry.FullName)"
-            }
-            $destPath = [System.IO.Path]::GetFullPath((Join-Path $StageFull $name))
-            if (-not $destPath.StartsWith($StageFull, [System.StringComparison]::OrdinalIgnoreCase)) {
-                Exit-FuntimeError "Archive path escapes staging directory: $($entry.FullName)"
-            }
-            if ($entry.FullName.EndsWith("/") -or $entry.FullName.EndsWith("\")) {
-                New-Item -ItemType Directory -Path $destPath -Force | Out-Null
-            } else {
-                $parent = Split-Path -Parent $destPath
-                if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
-                [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destPath, $true)
-            }
-        }
-    } finally {
-        $Zip.Dispose()
-    }
 
     $RunningGui = Get-Process -Name "Funtime" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $GuiExe }
     if ($RunningGui) {
         Exit-FuntimeError "Funtime is currently running ($GuiExe). Close Funtime and re-run the installer."
     }
 
-    $StagedGui = Join-Path $StageDir "Funtime.exe"
-    $StagedCli = Join-Path $StageDir "bin\funtime.exe"
-    if (-not (Test-Path $StagedCli)) { $StagedCli = Join-Path $StageDir "funtime.exe" }
-    if (-not (Test-Path $StagedGui)) { Exit-FuntimeError "Archive missing Funtime.exe" }
-    Copy-Item $StagedGui $GuiExe -Force
-
-    if (Test-Path $StagedCli) {
-        if (Test-Path $CliExe) {
-            $OldCli = "$CliExe.old"
-            Remove-Item $OldCli -Force -ErrorAction SilentlyContinue
-            try { Rename-Item $CliExe $OldCli -Force -ErrorAction Stop } catch { }
-        }
-        Copy-Item $StagedCli $CliExe -Force
+    Write-Host "Installing Funtime v$($Manifest.version)..."
+    $proc = Start-Process -FilePath $SetupPath -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru -NoNewWindow
+    if ($proc.ExitCode -ne 0) {
+        Exit-FuntimeError "Setup installer failed with exit code $($proc.ExitCode)."
     }
 
-    $StagedWeb = Join-Path $StageDir "web"
-    if (Test-Path $StagedWeb) {
-        $DestWeb = Join-Path $AppDir "web"
-        if (Test-Path $DestWeb) { Remove-Item $DestWeb -Recurse -Force }
-        Copy-Item $StagedWeb $DestWeb -Recurse -Force
-    }
-
-    # Add User PATH cleanly without duplicates
-    $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    $Parts = @(); if ($UserPath) { $Parts = $UserPath.Split(';', [System.StringSplitOptions]::RemoveEmptyEntries) }
-    $HasBin = $Parts | Where-Object { $_.TrimEnd('\') -ieq $BinDir.TrimEnd('\') }
-    if (-not $HasBin) {
-        $NewUserPath = if ($Parts.Count -gt 0) { ($Parts + $BinDir) -join ';' } else { $BinDir }
-        [Environment]::SetEnvironmentVariable("Path", $NewUserPath, "User")
-    }
     if (-not (($env:Path.Split(';') | Where-Object { $_.TrimEnd('\') -ieq $BinDir.TrimEnd('\') }))) {
         $env:Path = "$BinDir;$env:Path"
     }
 
-    # Clean temp files and stale downloads while preserving DataDir
-    Remove-Item $StageDir -Recurse -Force -ErrorAction SilentlyContinue
+    # Clean stale cached downloads while preserving DataDir
     Get-ChildItem $CacheDir -File | Where-Object { $_.Name -ne $Asset.filename } | Remove-Item -Force -ErrorAction SilentlyContinue
 
     $StateObj = [ordered]@{
@@ -215,14 +159,14 @@ if ($NeedInstall) {
         sha256            = $ExpectedSha
         os                = $HostOs
         arch              = $HostArch
-        install_method    = "portable-script"
+        install_method    = "windows-setup"
     } | ConvertTo-Json -Depth 3
     $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
     [System.IO.File]::WriteAllText($StateFile, $StateObj, $Utf8NoBom)
 
     $LogLine = "[$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())] Installed Funtime v$($Manifest.version) ($HostOs/$HostArch)"
     [System.IO.File]::AppendAllText((Join-Path $LogsDir "funtime.log"), "$LogLine`r`n", $Utf8NoBom)
-    Write-Host "Installed Funtime v$($Manifest.version) successfully! Permanent command: funtime"
+    Write-Host "Installed Funtime v$($Manifest.version)! Start Menu shortcut and 'funtime' command are ready."
 }
 
 if ($env:FUNTIME_NO_LAUNCH -ne "1") {

@@ -48,28 +48,18 @@ describe_asset() {
   case "$1" in
     Funtime-Windows-x64-Setup.exe)
       echo "windows|x64|installer-exe|Windows 10 (64-bit)|None (self-contained)" ;;
-    Funtime-Windows-x64-Portable.zip)
-      echo "windows|x64|portable-zip|Windows 10 (64-bit)|None (self-contained)" ;;
     Funtime-macOS-AppleSilicon.dmg)
       echo "macos|arm64|dmg|macOS 11.0 Big Sur|None" ;;
-    Funtime-macOS-AppleSilicon-Portable.tar.gz)
-      echo "macos|arm64|portable-tar-gz|macOS 11.0 Big Sur|None" ;;
     Funtime-macOS-Intel.dmg)
       echo "macos|x64|dmg|macOS 11.0 Big Sur|None" ;;
-    Funtime-macOS-Intel-Portable.tar.gz)
-      echo "macos|x64|portable-tar-gz|macOS 11.0 Big Sur|None" ;;
     Funtime-Linux-x64.AppImage)
       echo "linux|x64|appimage|Ubuntu 22.04+ (GLIBC 2.35+)|libasound2, libx11, libgl1" ;;
     Funtime-Linux-x64.deb)
       echo "linux|x64|deb|Ubuntu 22.04+ / Debian 12+|libc6, libasound2|libasound2t64, libx11-6, libxi6, libxcursor1, libgl1" ;;
-    Funtime-Linux-x64-Portable.tar.gz)
-      echo "linux|x64|portable-tar-gz|Ubuntu 22.04+ (GLIBC 2.35+)|libasound2, libx11, libxi6, libxcursor1, libgl1" ;;
-    Funtime-Android.apk)
+    Funtime.apk)
       echo "android|universal|apk|Android 7.0 (API 24)|Release-signed APK" ;;
     Funtime-Android-debug.apk)
       echo "android|universal|apk-debug|Android 7.0 (API 24)|Debug-signed installable APK" ;;
-    Funtime-Web-WASM.zip)
-      echo "web|wasm32|web-zip|Modern WebAssembly browser|None (static web server)" ;;
     *)
       return 1 ;;
   esac

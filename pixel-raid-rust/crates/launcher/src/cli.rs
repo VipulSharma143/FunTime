@@ -7,7 +7,7 @@ use std::process::Command;
 
 use crate::archive::{extract_tar_gz_safe, extract_zip_safe};
 use crate::manifest::{
-    compare_semver, detect_host_platform, select_portable_asset, ReleaseAsset, ReleaseManifest,
+    compare_semver, detect_host_platform, select_update_asset, ReleaseAsset, ReleaseManifest,
 };
 use crate::net::{download_and_verify_asset, fetch_latest_manifest};
 use crate::paths::{remove_file_if_exists, AppDirs, InstallState};
@@ -211,7 +211,7 @@ pub fn cmd_check_update(dirs: &AppDirs) -> Result<(), String> {
     dirs.ensure_runtime_dirs()?;
     let (os, arch) = detect_host_platform()?;
     let manifest = fetch_latest_manifest(&dirs.tmp_dir)?;
-    let asset = select_portable_asset(&manifest, os, arch)?;
+    let asset = select_update_asset(&manifest, os, arch)?;
     let current = current_installed_version(dirs);
 
     println!("Current version: v{current}");
@@ -251,29 +251,42 @@ pub fn cmd_update(dirs: &AppDirs, force: bool) -> Result<(), String> {
 
     println!("Checking Funtime releases for {os}/{arch}...");
     let manifest: ReleaseManifest = fetch_latest_manifest(&dirs.tmp_dir)?;
-    let asset: &ReleaseAsset = select_portable_asset(&manifest, os, arch)?;
+    let asset: &ReleaseAsset = select_update_asset(&manifest, os, arch)?;
 
     if !force && compare_semver(&current, &manifest.version) != Some(Ordering::Less) {
         println!("Funtime v{current} is already up to date (latest: {}).", manifest.tag);
         return Ok(());
     }
 
-    let archive_dest = dirs.cache_downloads_dir.join(&asset.filename);
+    let pkg_dest = dirs.cache_downloads_dir.join(&asset.filename);
     println!("Downloading {}...", asset.filename);
-    download_and_verify_asset(&asset.url, &asset.sha256, &archive_dest)?;
+    download_and_verify_asset(&asset.url, &asset.sha256, &pkg_dest)?;
     println!("SHA-256 verified: {}", asset.sha256);
 
     dirs.clean_tmp();
-    let stage_dir = dirs.tmp_dir.join("stage");
-    if asset.filename.ends_with(".zip") {
-        extract_zip_safe(&archive_dest, &stage_dir)?;
-    } else if asset.filename.ends_with(".tar.gz") || asset.filename.ends_with(".tgz") {
-        extract_tar_gz_safe(&archive_dest, &stage_dir)?;
-    } else {
-        return Err(format!("Unsupported portable archive format: {}", asset.filename));
+    match asset.format.as_str() {
+        "installer-exe" => {
+            install_from_windows_setup(dirs, &pkg_dest, &manifest, asset)?;
+        }
+        "appimage" => {
+            install_from_appimage(dirs, &pkg_dest, &manifest, asset)?;
+        }
+        "dmg" => {
+            install_from_macos_dmg(dirs, &pkg_dest, &manifest, asset)?;
+        }
+        _ => {
+            let stage_dir = dirs.tmp_dir.join("stage");
+            if asset.filename.ends_with(".zip") {
+                extract_zip_safe(&pkg_dest, &stage_dir)?;
+            } else if asset.filename.ends_with(".tar.gz") || asset.filename.ends_with(".tgz") {
+                extract_tar_gz_safe(&pkg_dest, &stage_dir)?;
+            } else {
+                return Err(format!("Unsupported package format: {}", asset.filename));
+            }
+            install_staged_files(dirs, &stage_dir, &manifest, asset)?;
+        }
     }
 
-    install_staged_files(dirs, &stage_dir, &manifest, asset)?;
     dirs.cleanup_old_downloads(Some(&asset.filename));
     dirs.clean_tmp();
     dirs.append_log(&format!(
@@ -286,6 +299,189 @@ pub fn cmd_update(dirs: &AppDirs, force: bool) -> Result<(), String> {
         dirs.data_dir.display()
     );
     Ok(())
+}
+
+fn install_from_windows_setup(
+    dirs: &AppDirs,
+    setup_exe: &Path,
+    manifest: &ReleaseManifest,
+    asset: &ReleaseAsset,
+) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        // Rename currently-running funtime.exe -> .old so Inno Setup can replace it cleanly
+        let mut renamed_self: Option<(PathBuf, PathBuf)> = None;
+        if let Ok(cur) = std::env::current_exe() {
+            let old = cur.with_extension("exe.old");
+            let _ = fs::remove_file(&old);
+            if fs::rename(&cur, &old).is_ok() {
+                renamed_self = Some((cur, old));
+            }
+        }
+
+        let status = Command::new(setup_exe)
+            .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
+            .status()
+            .map_err(|e| format!("Failed launching installer {}: {e}", setup_exe.display()))?;
+
+        if !status.success() {
+            if let Some((cur, old)) = renamed_self {
+                if !cur.exists() && old.exists() {
+                    let _ = fs::rename(old, cur);
+                }
+            }
+            return Err(format!(
+                "Setup installer exited with code {status}. Close any open Funtime window and retry `funtime update`."
+            ));
+        }
+
+        dirs.save_install_state(&InstallState {
+            installed_version: manifest.version.clone(),
+            asset_filename: asset.filename.clone(),
+            sha256: asset.sha256.clone(),
+            os: asset.os.clone(),
+            arch: asset.arch.clone(),
+            install_method: "windows-setup".to_string(),
+        })?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (dirs, setup_exe, manifest, asset);
+        Err("Windows setup installer can only run on Windows.".into())
+    }
+}
+
+fn install_from_appimage(
+    dirs: &AppDirs,
+    appimage_path: &Path,
+    manifest: &ReleaseManifest,
+    asset: &ReleaseAsset,
+) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let stage_dir = dirs.tmp_dir.join("appimage-stage");
+        fs::create_dir_all(&stage_dir)
+            .map_err(|e| format!("Failed creating staging dir: {e}"))?;
+        let runner = stage_dir.join("Funtime.AppImage");
+        fs::copy(appimage_path, &runner)
+            .map_err(|e| format!("Failed staging AppImage: {e}"))?;
+        fs::set_permissions(&runner, fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("Failed marking AppImage executable: {e}"))?;
+
+        let status = Command::new(&runner)
+            .arg("--appimage-extract")
+            .current_dir(&stage_dir)
+            .status()
+            .map_err(|e| format!("Failed extracting AppImage: {e}"))?;
+        if !status.success() {
+            return Err(format!("AppImage extraction failed with status {status}"));
+        }
+
+        let extracted = stage_dir.join("squashfs-root");
+        let gui_src = extracted.join("usr/bin/funtime-gui");
+        let cli_src = extracted.join("usr/bin/funtime");
+        if !gui_src.is_file() || !cli_src.is_file() {
+            return Err("Extracted AppImage did not contain expected Funtime binaries.".into());
+        }
+        replace_running_safe(&gui_src, &dirs.app_dir.join("funtime-gui"))?;
+        replace_running_safe(&cli_src, &dirs.bin_dir.join("funtime"))?;
+
+        let web_src = extracted.join("usr/share/funtime/web");
+        if web_src.is_dir() {
+            let web_dst = dirs.app_dir.join("web");
+            if web_dst.exists() {
+                let _ = fs::remove_dir_all(&web_dst);
+            }
+            copy_dir_recursive(&web_src, &web_dst)?;
+        }
+
+        dirs.save_install_state(&InstallState {
+            installed_version: manifest.version.clone(),
+            asset_filename: asset.filename.clone(),
+            sha256: asset.sha256.clone(),
+            os: asset.os.clone(),
+            arch: asset.arch.clone(),
+            install_method: "linux-appimage".to_string(),
+        })?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (dirs, appimage_path, manifest, asset);
+        Err("Linux AppImage can only be installed on Linux.".into())
+    }
+}
+
+fn install_from_macos_dmg(
+    dirs: &AppDirs,
+    dmg_path: &Path,
+    manifest: &ReleaseManifest,
+    asset: &ReleaseAsset,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let mnt_dir = dirs.tmp_dir.join("dmg-mount");
+        fs::create_dir_all(&mnt_dir)
+            .map_err(|e| format!("Failed creating DMG mount dir: {e}"))?;
+        let attach = Command::new("hdiutil")
+            .args(["attach"])
+            .arg(dmg_path)
+            .args(["-nobrowse", "-readonly", "-mountpoint"])
+            .arg(&mnt_dir)
+            .output()
+            .map_err(|e| format!("Failed running hdiutil attach: {e}"))?;
+        if !attach.status.success() {
+            return Err(format!(
+                "hdiutil attach failed: {}",
+                String::from_utf8_lossy(&attach.stderr)
+            ));
+        }
+
+        let copy_res = (|| -> Result<(), String> {
+            let src_app = mnt_dir.join("Funtime.app");
+            if !src_app.is_dir() {
+                return Err("DMG did not contain Funtime.app.".into());
+            }
+            if let Some(apps_dir) = &dirs.applications_dir {
+                let dst_app = apps_dir.join("Funtime.app");
+                if dst_app.exists() {
+                    let _ = fs::remove_dir_all(&dst_app);
+                }
+                copy_dir_recursive(&src_app, &dst_app)?;
+            }
+            let backup_app = dirs.app_dir.join("Funtime.app");
+            if backup_app.exists() {
+                let _ = fs::remove_dir_all(&backup_app);
+            }
+            copy_dir_recursive(&src_app, &backup_app)?;
+
+            let cli_src = src_app.join("Contents/MacOS/funtime");
+            if cli_src.is_file() {
+                replace_running_safe(&cli_src, &dirs.bin_dir.join("funtime"))?;
+            }
+            Ok(())
+        })();
+
+        let _ = Command::new("hdiutil").args(["detach"]).arg(&mnt_dir).arg("-force").status();
+        copy_res?;
+
+        dirs.save_install_state(&InstallState {
+            installed_version: manifest.version.clone(),
+            asset_filename: asset.filename.clone(),
+            sha256: asset.sha256.clone(),
+            os: asset.os.clone(),
+            arch: asset.arch.clone(),
+            install_method: "macos-dmg".to_string(),
+        })?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (dirs, dmg_path, manifest, asset);
+        Err("macOS DMG can only be installed on macOS.".into())
+    }
 }
 
 fn find_staged_root(stage_dir: &Path) -> PathBuf {

@@ -39,11 +39,10 @@ Download precompiled packages directly from **[GitHub Releases](https://github.c
 
 | Platform | Architecture | Packages | Notes |
 | :--- | :--- | :--- | :--- |
-| **Windows** | `x64` | `Funtime-Windows-x64-Setup.exe`<br>`Funtime-Windows-x64-Portable.zip` | Native installer creates Start Menu & Desktop shortcuts and registers `funtime` CLI + Add/Remove Programs uninstaller. Portable ZIP runs without installation. |
-| **macOS** | Apple Silicon (`arm64`)<br>Intel (`x64`) | `Funtime-macOS-AppleSilicon.dmg` (`-Portable.tar.gz`)<br>`Funtime-macOS-Intel.dmg` (`-Portable.tar.gz`) | Drag `Funtime.app` into `Applications`. Unsigned unless Apple Developer signing secrets are configured (see [INSTALL.md](INSTALL.md)). |
-| **Linux** | `x64` (`Ubuntu 22.04+`) | `Funtime-Linux-x64.AppImage`<br>`Funtime-Linux-x64.deb`<br>`Funtime-Linux-x64-Portable.tar.gz` | AppImage runs cleanly with `chmod +x Funtime-Linux-x64.AppImage`. DEB integrates desktop icon, app launcher entry, and `/usr/bin/funtime`. |
-| **Android** | `arm64-v8a`, `armeabi-v7a`, `x86_64` | `Funtime-Android.apk` (or `Funtime-Android-debug.apk` if unsigned keystore) | Install directly on Android 7.0+ with full touch controls. See [INSTALL.md](INSTALL.md) for unknown-sources prompt steps. |
-| **Web (WASM)** | `wasm32` | `Funtime-Web-WASM.zip` | Static WebAssembly bundle served via `funtime --web` or GitHub Pages. |
+| **Windows** | `x64` | `Funtime-Windows-x64-Setup.exe` | Native installer creates Start Menu & Desktop shortcuts and registers `funtime` CLI + Add/Remove Programs uninstaller. |
+| **macOS** | Apple Silicon (`arm64`)<br>Intel (`x64`) | `Funtime-macOS-AppleSilicon.dmg`<br>`Funtime-macOS-Intel.dmg` | Built by the separate macOS workflow and attached automatically when a Mac runner is available. Drag `Funtime.app` into `Applications`. |
+| **Linux** | `x64` (`Ubuntu 22.04+`) | `Funtime-Linux-x64.AppImage`<br>`Funtime-Linux-x64.deb` | AppImage runs cleanly with `chmod +x Funtime-Linux-x64.AppImage`. DEB integrates desktop icon, app launcher entry, and `/usr/bin/funtime`. |
+| **Android** | `arm64-v8a`, `armeabi-v7a`, `x86_64` | `Funtime.apk` *(or `Funtime-Android-debug.apk` if keystore secrets unset)* | Install directly on Android 7.0+ with analog joystick & touch layout customizer. See [RELEASE.md](RELEASE.md) to configure Android release signing. |
 
 Every release also publishes **`SHA256SUMS`** and **`manifest.json`** for automated cryptographic verification.
 

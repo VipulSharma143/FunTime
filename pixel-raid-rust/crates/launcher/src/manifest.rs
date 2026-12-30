@@ -46,7 +46,7 @@ pub fn detect_host_platform() -> Result<(&'static str, &'static str), String> {
         ("linux", "x86_64") => "x64",
         (_, other_arch) => {
             return Err(format!(
-                "Unsupported CPU architecture '{other_arch}' on '{os}'. No precompiled binary is published for this target."
+                "Unsupported CPU architecture '{other_arch}' on '{os}'. No precompiled release is published for this target."
             ))
         }
     };
@@ -58,26 +58,36 @@ pub fn is_trusted_release_url(url: &str) -> bool {
     url.starts_with(&expected_prefix) && !url.contains("..")
 }
 
-pub fn select_portable_asset<'a>(
+pub fn select_update_asset<'a>(
     manifest: &'a ReleaseManifest,
     os: &str,
     arch: &str,
 ) -> Result<&'a ReleaseAsset, String> {
-    let wanted_format = if os == "windows" {
-        "portable-zip"
-    } else {
-        "portable-tar-gz"
+    let preferred_formats: &[&str] = match os {
+        "windows" => &["installer-exe", "portable-zip"],
+        "linux" => &["appimage", "portable-tar-gz"],
+        "macos" => &["dmg", "portable-tar-gz"],
+        _ => &[],
     };
-    let asset = manifest
-        .assets
-        .iter()
-        .find(|a| a.os == os && a.arch == arch && a.format == wanted_format)
-        .ok_or_else(|| {
-            format!(
-                "Release {} does not contain a validated '{wanted_format}' package for {os}/{arch}.",
-                manifest.tag
-            )
-        })?;
+
+    let mut chosen: Option<&ReleaseAsset> = None;
+    for fmt in preferred_formats {
+        if let Some(a) = manifest
+            .assets
+            .iter()
+            .find(|a| a.os == os && a.arch == arch && a.format == *fmt)
+        {
+            chosen = Some(a);
+            break;
+        }
+    }
+
+    let asset = chosen.ok_or_else(|| {
+        format!(
+            "Release {} does not contain a validated installer package for {os}/{arch}.",
+            manifest.tag
+        )
+    })?;
 
     if !is_trusted_release_url(&asset.url) {
         return Err(format!(
@@ -122,23 +132,46 @@ mod tests {
     }
 
     #[test]
-    fn rejects_untrusted_asset_url() {
-        let m = ReleaseManifest {
+    fn prefers_native_setup_formats_and_rejects_untrusted_urls() {
+        let good = ReleaseManifest {
             product: "Funtime".into(),
-            version: "0.0.2".into(),
-            tag: "v0.0.2".into(),
+            version: "0.0.4".into(),
+            tag: "v0.0.4".into(),
             release_date: "2026-12-30".into(),
-            assets: vec![ReleaseAsset {
-                os: "linux".into(),
-                arch: "x64".into(),
-                format: "portable-tar-gz".into(),
-                filename: "Funtime-Linux-x64-Portable.tar.gz".into(),
-                url: "https://evil.example.com/Funtime.tar.gz".into(),
-                sha256: "a".repeat(64),
-                min_os: "Ubuntu 22.04".into(),
-                dependencies: "libasound2".into(),
-            }],
+            assets: vec![
+                ReleaseAsset {
+                    os: "windows".into(),
+                    arch: "x64".into(),
+                    format: "installer-exe".into(),
+                    filename: "Funtime-Windows-x64-Setup.exe".into(),
+                    url: "https://github.com/VipulSharma143/FunTime/releases/download/v0.0.4/Funtime-Windows-x64-Setup.exe".into(),
+                    sha256: "b".repeat(64),
+                    min_os: "Windows 10".into(),
+                    dependencies: "None".into(),
+                },
+                ReleaseAsset {
+                    os: "linux".into(),
+                    arch: "x64".into(),
+                    format: "appimage".into(),
+                    filename: "Funtime-Linux-x64.AppImage".into(),
+                    url: "https://github.com/VipulSharma143/FunTime/releases/download/v0.0.4/Funtime-Linux-x64.AppImage".into(),
+                    sha256: "c".repeat(64),
+                    min_os: "Ubuntu 22.04".into(),
+                    dependencies: "libasound2".into(),
+                },
+            ],
         };
-        assert!(select_portable_asset(&m, "linux", "x64").is_err());
+        assert_eq!(
+            select_update_asset(&good, "windows", "x64").unwrap().filename,
+            "Funtime-Windows-x64-Setup.exe"
+        );
+        assert_eq!(
+            select_update_asset(&good, "linux", "x64").unwrap().filename,
+            "Funtime-Linux-x64.AppImage"
+        );
+
+        let mut evil = good.clone();
+        evil.assets[1].url = "https://evil.example.com/Funtime.AppImage".into();
+        assert!(select_update_asset(&evil, "linux", "x64").is_err());
     }
 }

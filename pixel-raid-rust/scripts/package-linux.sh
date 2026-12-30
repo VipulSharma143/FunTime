@@ -34,24 +34,15 @@ fi
 echo "==> Inspecting dynamic library links (funtime-gui):"
 ldd "$GUI_BIN" || true
 
-# 1. Portable tar.gz
-PORTABLE_STAGE="$OUT_DIR/linux-portable"
+# 1. Stage optional bundled web assets cleanly for .deb & AppImage
+PORTABLE_STAGE="$OUT_DIR/linux-stage"
 rm -rf "$PORTABLE_STAGE"
 mkdir -p "$PORTABLE_STAGE"
-cp "$GUI_BIN" "$PORTABLE_STAGE/funtime-gui"
-cp "$CLI_BIN" "$PORTABLE_STAGE/funtime"
-chmod 755 "$PORTABLE_STAGE/funtime-gui" "$PORTABLE_STAGE/funtime"
-cp "$RUST_ROOT/packaging/icons/funtime-256.png" "$PORTABLE_STAGE/funtime.png"
-cp "$RUST_ROOT/packaging/linux/funtime.desktop" "$PORTABLE_STAGE/funtime.desktop"
 if [[ -f "$RUST_ROOT/web/index.html" && -f "$RUST_ROOT/web/pixel_raid_app.wasm" ]]; then
   mkdir -p "$PORTABLE_STAGE/web"
   cp "$RUST_ROOT/web/index.html" "$RUST_ROOT/web/pixel_raid_app.wasm" "$PORTABLE_STAGE/web/"
   [[ -f "$RUST_ROOT/web/mq_js_bundle.js" ]] && cp "$RUST_ROOT/web/mq_js_bundle.js" "$PORTABLE_STAGE/web/"
 fi
-PORTABLE_TAR="$OUT_DIR/Funtime-Linux-x64-Portable.tar.gz"
-rm -f "$PORTABLE_TAR"
-tar -C "$PORTABLE_STAGE" -czf "$PORTABLE_TAR" .
-echo "Created Linux portable tarball: $PORTABLE_TAR"
 
 # 2. Debian (.deb) package
 if command -v dpkg-deb >/dev/null 2>&1; then
@@ -166,6 +157,6 @@ fi
 
 APPIMAGE_PATH="$OUT_DIR/Funtime-Linux-x64.AppImage"
 rm -f "$APPIMAGE_PATH"
-ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" "$APPDIR" "$APPIMAGE_PATH"
+ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream "$APPDIR" "$APPIMAGE_PATH"
 chmod +x "$APPIMAGE_PATH"
 echo "Created Linux AppImage: $APPIMAGE_PATH"

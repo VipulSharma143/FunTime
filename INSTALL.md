@@ -13,15 +13,15 @@ Open PowerShell and run:
 ```powershell
 irm https://raw.githubusercontent.com/VipulSharma143/FunTime/main/scripts/install.ps1 | iex
 ```
-This downloads `Funtime-Windows-x64-Portable.zip`, verifies its SHA-256 checksum, extracts `Funtime.exe` into `%LOCALAPPDATA%\Funtime\app`, installs the permanent `funtime` command into `%LOCALAPPDATA%\Funtime\bin` (added to your User `PATH`), and launches Funtime. No administrator prompt is required.
+This downloads `Funtime-Windows-x64-Setup.exe`, verifies its SHA-256 checksum, installs `Funtime.exe` into `%LOCALAPPDATA%\Funtime\app` and the permanent `funtime` command into `%LOCALAPPDATA%\Funtime\bin` (added to your User `PATH`), creates shortcuts, and launches Funtime. No administrator prompt is required.
 
 ### macOS & Linux (Bash)
 Open Terminal and run:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/VipulSharma143/FunTime/main/scripts/install.sh | bash
 ```
-- **macOS:** Detects Apple Silicon (`arm64`) or Intel (`x64`), verifies SHA-256, installs `Funtime.app` into `~/Applications/Funtime.app` and `funtime` into `~/.local/bin/funtime`, then launches Funtime.
-- **Linux (`x64`):** Verifies SHA-256, installs into `~/.local/share/funtime/app` and `~/.local/bin/funtime`, creates `~/.local/share/applications/funtime.desktop`, and launches Funtime.
+- **macOS:** Detects Apple Silicon (`arm64`) or Intel (`x64`), downloads & verifies the `.dmg`, installs `Funtime.app` into `~/Applications/Funtime.app` and `funtime` into `~/.local/bin/funtime`, then launches Funtime.
+- **Linux (`x64`):** Downloads & verifies `Funtime-Linux-x64.AppImage`, installs into `~/.local/share/funtime/app` and `~/.local/bin/funtime`, creates `~/.local/share/applications/funtime.desktop`, and launches Funtime.
 
 > Tip: If `~/.local/bin` is not yet in your shell `PATH`, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` or `~/.zshrc`.
 
@@ -37,8 +37,6 @@ curl -fsSL https://raw.githubusercontent.com/VipulSharma143/FunTime/main/scripts
    - Adds `funtime` CLI command to your User `PATH`.
    - Registers **Funtime** cleanly in **Windows Settings → Apps → Installed apps**.
 3. Open **Funtime** from your Start Menu, Desktop shortcut, or run `funtime` in PowerShell / Command Prompt.
-
-**Windows Portable Option:** Download `Funtime-Windows-x64-Portable.zip`, extract anywhere, and double-click `Funtime.exe`.
 
 **SmartScreen Note:** If Windows Defender SmartScreen displays *"Windows protected your PC"* because the release executable is not Authenticode-signed with an EV certificate, click **More info → Run anyway** after verifying the `SHA256SUMS` hash.
 
@@ -83,7 +81,7 @@ Runtime libraries required on Linux desktop hosts: `libc6` (`GLIBC 2.35+`), `lib
 
 ### Android (`.apk`, Android 7.0+)
 1. On your Android device, open the **[Funtime GitHub Releases](https://github.com/VipulSharma143/FunTime/releases)** page.
-2. Download **`Funtime-Android.apk`** (or **`Funtime-Android-debug.apk`** if release keystore secrets are not yet configured — see [RELEASE.md](RELEASE.md)).
+2. Download **`Funtime.apk`** (or **`Funtime-Android-debug.apk`** if release keystore secrets are not yet configured — see [RELEASE.md](RELEASE.md)).
 3. Tap the downloaded `.apk`. When Android asks permission to install apps from your browser/file manager, allow **"Install unknown apps"** for that browser/manager, then tap **Install**.
 4. Open **Funtime** from your Android home screen or app drawer.
 
