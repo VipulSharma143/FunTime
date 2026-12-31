@@ -1,5 +1,5 @@
 use crate::catalog::{create_disc, GAME_CATALOG};
-use crate::system::{BootScreen, CdPlayerUi, ControlsMenu, ControlsTab};
+use crate::system::{BootScreen, CdPlayerUi, ChangelogMenu, ControlsMenu, ControlsTab};
 use funtime_common::{
     ArcadeGame, AudioEvent, BindAction, ControlKey, GameControls, GfxSettings, Hotkey, InputState,
     NavKey, SaveData, StepOutcome, TouchElement, TouchLayout, TouchVisualState, UiAction,
@@ -167,6 +167,7 @@ pub struct GameSession {
     seed: u64,
     mode: SessionMode,
     controls_menu: Option<ControlsMenu>,
+    changelog_menu: Option<ChangelogMenu>,
     pub save: SaveData,
     pub show_touch: bool,
     pub touch_visual: TouchVisualState,
@@ -189,6 +190,7 @@ impl GameSession {
             seed,
             mode: SessionMode::Boot(BootScreen::new()),
             controls_menu: None,
+            changelog_menu: None,
             save: saved,
             show_touch,
             touch_visual: TouchVisualState::default(),
@@ -304,7 +306,9 @@ impl GameSession {
 
     #[inline]
     pub fn is_playing(&self) -> bool {
-        self.controls_menu.is_none() && matches!(&self.mode, SessionMode::InGame(g) if g.is_playing())
+        self.controls_menu.is_none()
+            && self.changelog_menu.is_none()
+            && matches!(&self.mode, SessionMode::InGame(g) if g.is_playing())
     }
 
     #[inline]
@@ -379,6 +383,13 @@ impl GameSession {
     }
 
     pub fn on_hotkey(&mut self, key: Hotkey) -> bool {
+        if self.changelog_menu.is_some() {
+            if key == Hotkey::BackOrPause {
+                self.changelog_menu = None;
+                return true;
+            }
+            return false;
+        }
         if let Some(menu) = &mut self.controls_menu {
             if key == Hotkey::BackOrPause {
                 if menu.capturing.is_some() {
@@ -434,6 +445,18 @@ impl GameSession {
     }
 
     pub fn on_nav(&mut self, nav: NavKey) -> bool {
+        if let Some(cl) = &mut self.changelog_menu {
+            match nav {
+                NavKey::Left => cl.prev_version(),
+                NavKey::Right => cl.next_version(),
+                NavKey::Up => cl.scroll_up(),
+                NavKey::Down => cl.scroll_down(),
+                NavKey::Confirm => {
+                    self.changelog_menu = None;
+                }
+            }
+            return true;
+        }
         if let Some(menu) = &mut self.controls_menu {
             if menu.capturing.is_some() {
                 return false;
@@ -546,6 +569,15 @@ impl GameSession {
             return false;
         };
 
+        if let Some(cl) = &mut self.changelog_menu {
+            match action {
+                UiAction::CloseChangelog => self.changelog_menu = None,
+                UiAction::ChangelogPrev => cl.prev_version(),
+                UiAction::ChangelogNext => cl.next_version(),
+                _ => return false,
+            }
+            return true;
+        }
         if self.controls_menu.is_some() {
             return self.handle_controls_action(action);
         }
@@ -585,6 +617,7 @@ impl GameSession {
                         cd.begin_launch();
                     }
                     UiAction::OpenControls => self.open_controls(),
+                    UiAction::OpenChangelog => self.changelog_menu = Some(ChangelogMenu::new()),
                     UiAction::ReplayBoot => self.replay_boot(),
                     UiAction::ToggleMute => {
                         self.save.muted = !self.save.muted;
@@ -688,7 +721,7 @@ impl GameSession {
     }
 
     pub fn step_simulation(&mut self, dt_raw: f32) -> Vec<AudioEvent> {
-        if self.controls_menu.is_some() {
+        if self.controls_menu.is_some() || self.changelog_menu.is_some() {
             return std::mem::take(&mut self.audio_queue);
         }
         let dt = dt_raw.clamp(0.0, 0.08);
@@ -770,7 +803,10 @@ impl GameSession {
         if shell_bloom && self.save.gfx.bloom {
             apply_emissive_bloom(&mut self.fb, &mut self.bloom, 0.55);
         }
-        if let Some(menu) = &self.controls_menu {
+        if let Some(cl) = &self.changelog_menu {
+            self.buttons.clear();
+            cl.render(&mut self.fb, &mut self.buttons);
+        } else if let Some(menu) = &self.controls_menu {
             self.buttons.clear();
             menu.render(&mut self.fb, &mut self.buttons, &self.save);
         } else if self.show_touch && self.is_playing() {

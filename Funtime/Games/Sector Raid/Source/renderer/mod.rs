@@ -222,7 +222,7 @@ impl SoftwareRenderer {
             ui::draw_stage_intro(&mut self.fb, s, &theme);
         }
         if s.boss_intro > 0.0 {
-            ui::draw_warning(&mut self.fb, s.time);
+            ui::draw_warning(&mut self.fb, s.time, s.stage);
         }
         if s.stage_clear_t > 0.0 {
             ui::draw_stage_banner(&mut self.fb, s.stage_clear_t);

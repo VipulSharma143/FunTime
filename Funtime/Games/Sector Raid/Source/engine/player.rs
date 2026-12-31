@@ -382,7 +382,8 @@ impl Game {
         self.spawn_t = SPAWN_FIRST_DELAY;
         if let Some(boss) = self.boss.as_mut() {
             if !boss.dead {
-                boss.state = BossState::Hover;
+                boss.state = BossState::Move;
+                boss.telegraph_active = false;
                 boss.timer = 1.6;
                 boss.active = true;
             }

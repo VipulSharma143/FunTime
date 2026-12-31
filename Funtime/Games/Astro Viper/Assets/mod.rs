@@ -1,3 +1,5 @@
+pub mod sprites;
+
 pub const BG_SPACE: u32 = 0xFF040612;
 pub const NEBULA_PURPLE: u32 = 0xFF3B1366;
 pub const NEBULA_CYAN: u32 = 0xFF0E4A6E;
@@ -7,19 +9,11 @@ pub const PLANET_RING: u32 = 0xFF93C5FD;
 
 pub const STAR_COLORS: [u32; 3] = [0xFF334155, 0xFF7DD3FC, 0xFFFFFFFF];
 
-pub const SHIP_HULL: u32 = 0xFFE2E8F0;
-pub const SHIP_WING: u32 = 0xFF38BDF8;
-pub const SHIP_COCKPIT: u32 = 0xFF4DE2FF;
-pub const SHIP_THRUSTER: u32 = 0xFFFF9A3C;
 pub const SHIP_SHIELD: u32 = 0xFF7CFF9B;
-
 pub const BOLT_TWIN: u32 = 0xFF4DE2FF;
+pub const BOLT_SPREAD: u32 = 0xFFFF9A3C;
 pub const BOLT_NORMAL: u32 = 0xFFFFE45C;
 pub const BOLT_ENEMY: u32 = 0xFFFF5D6C;
-
-pub const ALIEN_BOSS_PALETTE: (u32, u32, u32) = (0xFFFF4FA3, 0xFF7A2170, 0xFFFFE45C);
-pub const ALIEN_MID_PALETTE: (u32, u32, u32) = (0xFF4DE2FF, 0xFF1D6A80, 0xFFFFFFFF);
-pub const ALIEN_GRUNT_PALETTE: (u32, u32, u32) = (0xFFA3D867, 0xFF33582A, 0xFFFFD166);
 
 pub const HUD_BAR_BG: u32 = 0xFF0A0D20;
 pub const OVERLAY_DARK: u32 = 0xFF050714;

@@ -1,4 +1,4 @@
-use crate::constants::{EnemyKind, PickupKind, WeaponKind};
+use crate::constants::{BossKind, EnemyKind, PickupKind, WeaponKind};
 pub use funtime_common::{
     AudioEvent, GfxSettings, HudState, InputState, Mode, Preset, StageSummary, TimeMode,
     WeatherMode,
@@ -38,14 +38,26 @@ pub struct PlayerState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnemyAnimState {
+    Idle,
+    Move,
+    FastMove,
+    Windup,
+    Attack,
+    Special,
+    Hurt,
+    Dead,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BossState {
     Enter,
-    Hover,
-    Fan,
-    Spread,
-    Slam,
-    Rise,
-    Rain,
+    Move,
+    Telegraph,
+    AttackA,
+    AttackB,
+    Special,
+    Recover,
     Dying,
     Dead,
 }
@@ -53,7 +65,7 @@ pub enum BossState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntityKind {
     Enemy(EnemyKind),
-    Boss,
+    Boss(BossKind),
 }
 
 #[derive(Debug, Clone)]
@@ -81,6 +93,14 @@ pub struct Enemy {
     pub shoot_t: f32,
     pub burst: f32,
     pub anim: usize,
+    pub anim_state: EnemyAnimState,
+    pub state_t: f32,
+    pub ai_cd: f32,
+    pub shielded: bool,
+    pub enraged: bool,
+    pub telegraph_active: bool,
+    pub telegraph_x: f32,
+    pub telegraph_y: f32,
     pub active: bool,
     pub hop_t: f32,
     pub hunter: bool,
@@ -89,6 +109,7 @@ pub struct Enemy {
     pub timer: f32,
     pub vulnerable: f32,
     pub slam_x: f32,
+    pub slam_y: f32,
     pub shots: usize,
 }
 
@@ -100,6 +121,12 @@ pub enum BulletKind {
     Enemy,
     Orb,
     Boss,
+    Acid,
+    Missile,
+    Beam,
+    Chakram,
+    Shockwave,
+    Mine,
 }
 
 #[derive(Debug, Clone)]

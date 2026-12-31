@@ -5,30 +5,54 @@ use crate::types::*;
 use super::physics::{approach, clamp, ground_ahead, move_body_raw};
 use super::Game;
 
+struct PendingBullet {
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    w: f32,
+    h: f32,
+    kind: BulletKind,
+    color: u32,
+    core: u32,
+    grav: f32,
+    life: f32,
+}
+
 impl Game {
     pub(super) fn make_enemy(&mut self, kind: EntityKind, cx: f32, top_y: f32, row: i32) -> Enemy {
-        let is_boss = kind == EntityKind::Boss;
-        let (w, h, base_hp, score, flying, is_heavy) = match kind {
-            EntityKind::Boss => (BOSS_W, BOSS_H, 0.0, 0, false, false),
+        let (w, h, base_hp, score, flying, heavy) = match kind {
+            EntityKind::Boss(bk) => {
+                let (bw, bh) = bk.size();
+                (bw, bh, 0.0, 0, false, true)
+            }
             EntityKind::Enemy(k) => {
                 let info = k.info();
-                (info.w, info.h, info.hp, info.score, k.is_flying(), matches!(k, EnemyKind::Sentry | EnemyKind::Gunner))
+                (info.w, info.h, info.hp, info.score, k.is_flying(), k.is_heavy())
             }
         };
+        let is_boss = matches!(kind, EntityKind::Boss(_));
         let x = cx - w / 2.0;
         let y = if flying { top_y } else { row as f32 * TILE_F - h };
         let hp_scale = if is_boss { 0.0 } else { ((self.stage - 1).max(0) / 3) as f32 };
-        let hp = if is_boss {
-            26.0 + self.stage as f32 * 6.0
-        } else {
-            base_hp + if is_heavy { hp_scale } else { 0.0 }
+        let hp = match kind {
+            EntityKind::Boss(bk) => {
+                let mult = match bk {
+                    BossKind::IronColossus => 28.0 + self.stage as f32 * 5.0,
+                    BossKind::GorgonMaw => 34.0 + self.stage as f32 * 5.5,
+                    BossKind::VoidArchitect => 30.0 + self.stage as f32 * 5.0,
+                    BossKind::CrimsonCommander => 28.0 + self.stage as f32 * 5.0,
+                };
+                mult
+            }
+            EntityKind::Enemy(_) => base_hp + if heavy { hp_scale } else { 0.0 },
         };
         let range = if matches!(kind, EntityKind::Enemy(EnemyKind::Sentry)) || flying || is_boss {
             0.0
         } else if row == GROUND_ROW {
-            46.0
+            52.0
         } else {
-            22.0
+            24.0
         };
         let id = self.next_id;
         self.next_id += 1;
@@ -54,17 +78,26 @@ impl Game {
             dead: false,
             dead_t: 0.0,
             score,
-            shoot_t: 1.0 + self.rng.f32() * 1.2,
+            shoot_t: 0.8 + self.rng.f32() * 1.1,
             burst: 0.0,
             anim: 0,
+            anim_state: EnemyAnimState::Idle,
+            state_t: 0.0,
+            ai_cd: 0.5 + self.rng.f32() * 0.9,
+            shielded: matches!(kind, EntityKind::Enemy(EnemyKind::Sentry)),
+            enraged: false,
+            telegraph_active: false,
+            telegraph_x: cx,
+            telegraph_y: y,
             active: false,
-            hop_t: 0.6 + self.rng.f32(),
+            hop_t: 0.5 + self.rng.f32() * 0.7,
             hunter: false,
             phase: 1,
-            state: if is_boss { BossState::Enter } else { BossState::Hover },
+            state: if is_boss { BossState::Enter } else { BossState::Move },
             timer: 0.0,
             vulnerable: 0.0,
             slam_x: 0.0,
+            slam_y: 0.0,
             shots: 0,
         }
     }
@@ -73,7 +106,11 @@ impl Game {
         if self.player.dead {
             return;
         }
-        let limit = if self.level.has_boss { self.arena_x - VIEW_W_F / 2.0 } else { self.level.width - 240.0 };
+        let limit = if self.level.has_boss {
+            self.arena_x - VIEW_W_F / 2.0
+        } else {
+            self.level.width - 240.0
+        };
         if self.arena_locked || self.player.x > limit {
             return;
         }
@@ -88,35 +125,62 @@ impl Game {
         }
         self.spawn_t = spawn_interval(self.stage);
 
-        const PATTERN: [&str; 6] = ["front", "back", "front", "drop", "back", "air"];
+        const PATTERN: [&str; 6] = ["front", "back", "air", "ambush", "front", "flank"];
         let i = self.spawn_index;
         self.spawn_index += 1;
         let side = PATTERN[i % PATTERN.len()];
 
         match side {
             "air" => {
-                let from_left = (i / PATTERN.len()) % 2 == 0 && self.cam_x > 0.0;
+                let from_left = (i / PATTERN.len()) % 2 == 0 && self.cam_x > 20.0;
                 let x = if from_left { self.cam_x - 16.0 } else { self.cam_x + VIEW_W_F + 16.0 };
-                self.add_hunter(EnemyKind::Drone, x, Some(130.0));
+                let kind = if self.stage >= 3 && i % 2 == 0 {
+                    EnemyKind::Vespoid
+                } else if self.stage >= 2 && i % 3 == 0 {
+                    EnemyKind::PsyEye
+                } else {
+                    EnemyKind::Drone
+                };
+                self.add_hunter(kind, x, Some(90.0 + (i % 3) as f32 * 24.0));
             }
-            "drop" => {
-                let off = 70.0 + self.rng.f32() * 60.0;
-                let first = if self.rng.f32() < 0.5 { -1.0 } else { 1.0 };
+            "ambush" => {
+                let off = 85.0 + self.rng.f32() * 65.0;
+                let first = if self.rng.f32() < 0.5 { 1.0 } else { -1.0 };
                 let x = [first, -first].iter().map(|d| self.player.x + d * off).find(|&v| self.clear_ground(v));
                 if let Some(x) = x {
-                    let kind = if self.stage > 1 { EnemyKind::Hopper } else { EnemyKind::Runner };
-                    self.add_hunter(kind, x, Some(-20.0));
+                    let kind = match self.stage {
+                        1 => EnemyKind::Skitter,
+                        2 => EnemyKind::Assassin,
+                        _ => if i % 2 == 0 { EnemyKind::Stalker } else { EnemyKind::Skitter },
+                    };
+                    self.add_hunter(kind, x, Some(-16.0));
+                }
+            }
+            "flank" => {
+                if let Some(x) = self.edge_x(true).or_else(|| self.edge_x(false)) {
+                    let kind = match self.stage {
+                        1 => EnemyKind::Crawler,
+                        2 => EnemyKind::Assassin,
+                        3 => EnemyKind::Crawler,
+                        _ => if i % 2 == 0 { EnemyKind::Assassin } else { EnemyKind::Stalker },
+                    };
+                    self.add_hunter(kind, x, None);
                 }
             }
             _ => {
-                let x = self.edge_x(side == "back").or_else(|| self.edge_x(false));
-                if let Some(x) = x {
-                    let kind = if i % 2 == 1 { EnemyKind::Runner } else { EnemyKind::Grunt };
+                if let Some(x) = self.edge_x(side == "back").or_else(|| self.edge_x(false)) {
+                    let kind = match (self.stage, i % 3) {
+                        (1, 0) => EnemyKind::Trooper,
+                        (1, 1) => EnemyKind::Crawler,
+                        (1, _) => EnemyKind::Skitter,
+                        (2, 0) => EnemyKind::Trooper,
+                        (2, 1) => EnemyKind::Assassin,
+                        (2, _) => EnemyKind::Crawler,
+                        (_, 0) => EnemyKind::Pyro,
+                        (_, 1) => EnemyKind::Assassin,
+                        (_, _) => EnemyKind::Crawler,
+                    };
                     self.add_hunter(kind, x, None);
-                    let second = x + if x < self.player.x { -22.0 } else { 22.0 };
-                    if alive + 1 < cap && self.clear_ground(second) {
-                        self.add_hunter(EnemyKind::Runner, second, None);
-                    }
                 }
             }
         }
@@ -142,7 +206,7 @@ impl Game {
         None
     }
 
-    fn add_hunter(&mut self, kind: EnemyKind, x: f32, top_y: Option<f32>) {
+    pub(super) fn add_hunter(&mut self, kind: EnemyKind, x: f32, top_y: Option<f32>) {
         let mut e = self.make_enemy(EntityKind::Enemy(kind), x, top_y.unwrap_or(0.0), GROUND_ROW);
         if let Some(ty) = top_y {
             e.y = ty;
@@ -155,19 +219,34 @@ impl Game {
     }
 
     pub(super) fn update_enemies(&mut self, dt: f32) {
-        let mut pending_bullets: Vec<(f32, f32, f32, f32, u32)> = Vec::new();
-        let mut pending_puffs: Vec<(f32, f32, u32, usize)> = Vec::new();
-        let mut pending_shoot_sfx = false;
+        let mut pending_bullets: Vec<PendingBullet> = Vec::with_capacity(16);
+        let mut pending_puffs: Vec<(f32, f32, u32, usize)> = Vec::with_capacity(12);
+        let mut pending_audio: Vec<AudioEvent> = Vec::with_capacity(8);
+        let mut death_bursts: Vec<(f32, f32, f32, f32)> = Vec::new();
 
         let px = self.player.x;
         let py = self.player.y;
         let pw = self.player.w;
         let ph = self.player.h;
+        let p_cx = px + pw * 0.5;
+        let p_cy = py + ph * 0.5;
         let p_dead = self.player.dead;
+
+        // Pre-collect active friendly bullet positions near enemies so agile enemies (Assassin/PsyEye) can react!
+        let mut incoming_threat: [Option<(f32, f32)>; 4] = [None; 4];
+        let mut threat_count = 0usize;
+        for b in &self.bullets {
+            if b.friendly && threat_count < 4 {
+                incoming_threat[threat_count] = Some((b.x + b.w * 0.5, b.y + b.h * 0.5));
+                threat_count += 1;
+            }
+        }
 
         for e in &mut self.enemies {
             if e.dead {
                 e.dead_t += dt;
+                e.anim_state = EnemyAnimState::Dead;
+                e.telegraph_active = false;
                 continue;
             }
             if !e.active {
@@ -177,7 +256,7 @@ impl Game {
                     continue;
                 }
             }
-            let margin = if e.hunter { 140.0 } else { 260.0 };
+            let margin = if e.hunter { 150.0 } else { 260.0 };
             if e.x < self.cam_x - margin || e.x > self.cam_x + VIEW_W_F + margin {
                 if e.hunter {
                     e.dead = true;
@@ -186,173 +265,630 @@ impl Game {
                 e.active = false;
                 continue;
             }
+
             e.t += dt;
+            e.state_t += dt;
             e.hit_flash = (e.hit_flash - dt).max(0.0);
             e.shoot_t -= dt;
+            e.ai_cd = (e.ai_cd - dt).max(0.0);
 
             let EntityKind::Enemy(kind) = e.kind else {
                 continue;
             };
 
-            if e.hunter && matches!(kind, EnemyKind::Grunt | EnemyKind::Runner) {
-                let speed = if e.x + e.w < self.cam_x {
-                    180.0
-                } else if kind == EnemyKind::Runner {
-                    100.0 + self.stage as f32 * 4.0
-                } else {
-                    70.0 + self.stage as f32 * 3.0
-                };
-                let dx = px + pw / 2.0 - (e.x + e.w / 2.0);
-                if e.on_ground && !p_dead && dx.abs() > 28.0 {
-                    e.dir = if dx > 0.0 { 1 } else { -1 };
-                }
-                let ahead_c = ((e.x + e.w / 2.0 + e.dir as f32 * (e.w / 2.0 + 6.0)) / TILE_F).floor() as i32;
-                let wall = is_solid(self.level.tile_at(ahead_c, ((e.y + e.h / 2.0) / TILE_F).floor() as i32));
-                if e.on_ground && (wall || !ground_ahead(&self.level, e, e.dir)) {
-                    e.vy = -430.0;
-                    e.on_ground = false;
-                }
-                e.vy = (e.vy + GRAVITY * dt).min(MAX_FALL);
-                e.vx = e.dir as f32 * if e.on_ground { speed } else { speed.max(120.0) };
-                move_body_raw(&self.level, &mut e.x, &mut e.y, e.w, e.h, &mut e.vx, &mut e.vy, &mut e.on_ground, dt, true, false);
-                e.anim = if e.on_ground { (e.t * 11.0) as usize % 2 } else { 0 };
-                if e.y > VIEW_H_F + 40.0 {
-                    e.dead = true;
-                    e.dead_t = 1.0;
-                }
-                continue;
+            let ex = e.x + e.w * 0.5;
+            let ey = e.y + e.h * 0.5;
+            let dx = p_cx - ex;
+            let dy = p_cy - ey;
+            let dist = dx.hypot(dy);
+            let abs_dx = dx.abs();
+            let offscreen_hunter = e.hunter && (e.x + e.w < self.cam_x || e.x > self.cam_x + VIEW_W_F);
+
+            if e.hunter && kind.is_flying() {
+                e.home_x = approach(e.home_x, p_cx, 58.0 * dt);
             }
 
-            if e.hunter {
-                e.home_x = if kind == EnemyKind::Drone { approach(e.home_x, px, 55.0 * dt) } else { e.x + e.w / 2.0 };
+            // Brief hurt stagger reaction for non-heavy grounded enemies
+            if e.hit_flash > 0.04 && !kind.is_heavy() && !kind.is_flying() && e.anim_state != EnemyAnimState::Special {
+                e.anim_state = EnemyAnimState::Hurt;
             }
 
             match kind {
-                EnemyKind::Grunt | EnemyKind::Runner => {
-                    let speed = if kind == EnemyKind::Grunt { 28.0 + self.stage as f32 * 3.0 } else { 64.0 + self.stage as f32 * 4.0 };
+                EnemyKind::Trooper => {
+                    // Humanoid soldier: patrols, braces into crouch before 2-round burst, retreats if player crowds
+                    if !p_dead && abs_dx > 14.0 && abs_dx < 260.0 {
+                        e.dir = if dx > 0.0 { 1 } else { -1 };
+                    }
+                    let mut move_v = 0.0;
+                    if offscreen_hunter {
+                        e.dir = if dx > 0.0 { 1 } else { -1 };
+                        move_v = e.dir as f32 * 140.0;
+                        e.anim_state = EnemyAnimState::FastMove;
+                    } else if e.burst > 0.0 {
+                        // Bracing crouch while firing burst
+                        e.anim_state = EnemyAnimState::Attack;
+                        e.timer -= dt;
+                        if e.timer <= 0.0 && !p_dead {
+                            e.timer = 0.17;
+                            e.burst -= 1.0;
+                            let sp = 145.0 + (self.stage as f32 * 7.0).min(55.0);
+                            let bx = ex + e.dir as f32 * 7.0;
+                            let by = e.y + 8.0;
+                            let aim_y = clamp(dy / dist.max(1.0), -0.35, 0.35);
+                            let norm = (1.0f32).hypot(aim_y);
+                            pending_bullets.push(PendingBullet {
+                                x: bx, y: by,
+                                vx: (e.dir as f32 / norm) * sp,
+                                vy: (aim_y / norm) * sp,
+                                w: 6.0, h: 4.0, kind: BulletKind::Enemy,
+                                color: 0xFF60A5FA, core: 0xFFFFFFFF, grav: 0.0, life: 2.6,
+                            });
+                            pending_puffs.push((bx, by, 0xFF60A5FA, 2));
+                            pending_audio.push(AudioEvent::EnemyShoot);
+                        }
+                    } else if !p_dead && abs_dx < 58.0 && dy.abs() < 42.0 {
+                        // Tactical backstep if player crowds
+                        move_v = -e.dir as f32 * 44.0;
+                        e.anim_state = EnemyAnimState::Move;
+                    } else if !p_dead && abs_dx < 230.0 && dy.abs() < 110.0 {
+                        if e.shoot_t <= 0.25 && e.shoot_t > 0.0 {
+                            e.anim_state = EnemyAnimState::Windup;
+                        } else if e.shoot_t <= 0.0 {
+                            e.shoot_t = (1.65 - self.stage as f32 * 0.06).max(0.85) + self.rng.f32() * 0.35;
+                            e.burst = 2.0;
+                            e.timer = 0.05;
+                            e.anim_state = EnemyAnimState::Attack;
+                        } else {
+                            move_v = e.dir as f32 * (34.0 + self.stage as f32 * 2.5);
+                            e.anim_state = EnemyAnimState::Move;
+                        }
+                    } else {
+                        move_v = e.dir as f32 * 30.0;
+                        e.anim_state = EnemyAnimState::Move;
+                    }
+
                     e.vy = (e.vy + GRAVITY * dt).min(MAX_FALL);
-                    e.vx = e.dir as f32 * speed;
+                    e.vx = approach(e.vx, move_v, 700.0 * dt);
                     let r = move_body_raw(&self.level, &mut e.x, &mut e.y, e.w, e.h, &mut e.vx, &mut e.vy, &mut e.on_ground, dt, true, false);
-                    if r.hit_wall || (e.on_ground && !ground_ahead(&self.level, e, e.dir)) {
-                        e.dir *= -1;
+                    if (r.hit_wall || (e.on_ground && !ground_ahead(&self.level, e, if e.vx >= 0.0 { 1 } else { -1 }))) && !offscreen_hunter {
+                        e.vx = 0.0;
+                        if abs_dx > 230.0 {
+                            e.dir *= -1;
+                        }
                     }
-                    let cx = e.x + e.w / 2.0;
-                    if cx < e.home_x - e.range {
-                        e.dir = 1;
-                    }
-                    if cx > e.home_x + e.range {
-                        e.dir = -1;
-                    }
-                    e.anim = if e.on_ground { (e.t * if speed > 45.0 { 11.0 } else { 7.0 }) as usize % 2 } else { 0 };
+                    e.anim = (e.t * 8.0) as usize % 2;
                 }
-                EnemyKind::Hopper => {
+
+                EnemyKind::Assassin => {
+                    // Ultra-agile humanoid: sprints, leaps onto catwalks, backflips when shot at, dash-lunges with blade!
+                    let threatened = !p_dead
+                        && e.on_ground
+                        && e.ai_cd <= 0.0
+                        && incoming_threat.iter().flatten().any(|&(bx, by)| (bx - ex).abs() < 56.0 && (by - ey).abs() < 22.0);
+                    if threatened {
+                        // Dodge vault backward!
+                        e.dir = if dx >= 0.0 { 1 } else { -1 };
+                        e.vx = -e.dir as f32 * 145.0;
+                        e.vy = -310.0;
+                        e.on_ground = false;
+                        e.ai_cd = 1.6;
+                        e.anim_state = EnemyAnimState::Special;
+                        e.state_t = 0.0;
+                        pending_puffs.push((ex, e.y + e.h, 0xFFFF4FA3, 4));
+                        pending_audio.push(AudioEvent::Dash);
+                    } else if e.anim_state == EnemyAnimState::Windup {
+                        e.vx = approach(e.vx, 0.0, 900.0 * dt);
+                        e.telegraph_active = true;
+                        e.telegraph_x = ex + e.dir as f32 * 64.0;
+                        e.telegraph_y = ey;
+                        if e.state_t >= 0.28 {
+                            e.anim_state = EnemyAnimState::Attack;
+                            e.state_t = 0.0;
+                            e.vx = e.dir as f32 * 230.0;
+                            e.vy = -90.0;
+                            e.on_ground = false;
+                            e.telegraph_active = false;
+                            e.ai_cd = 1.25;
+                            pending_audio.push(AudioEvent::Dash);
+                            pending_puffs.push((ex, ey, 0xFF4DE2FF, 4));
+                        }
+                    } else if e.anim_state == EnemyAnimState::Attack {
+                        if e.state_t >= 0.28 {
+                            e.anim_state = EnemyAnimState::FastMove;
+                            e.state_t = 0.0;
+                        }
+                    } else {
+                        if !p_dead && abs_dx > 12.0 {
+                            e.dir = if dx > 0.0 { 1 } else { -1 };
+                        }
+                        let spd = if offscreen_hunter { 185.0 } else { 108.0 + (self.stage as f32 * 4.0).min(24.0) };
+                        if e.on_ground {
+                            if !p_dead && abs_dx < 76.0 && dy.abs() < 26.0 && e.ai_cd <= 0.0 {
+                                e.anim_state = EnemyAnimState::Windup;
+                                e.state_t = 0.0;
+                                e.dir = if dx > 0.0 { 1 } else { -1 };
+                            } else {
+                                e.vx = approach(e.vx, e.dir as f32 * spd, 900.0 * dt);
+                                e.anim_state = EnemyAnimState::FastMove;
+                                // Jump upward onto catwalks or across pits!
+                                let ahead_c = ((ex + e.dir as f32 * (e.w * 0.5 + 8.0)) / TILE_F).floor() as i32;
+                                let wall = is_solid(self.level.tile_at(ahead_c, (ey / TILE_F).floor() as i32));
+                                if wall || !ground_ahead(&self.level, e, e.dir) || (!p_dead && dy < -32.0 && abs_dx < 95.0 && e.hop_t <= 0.0) {
+                                    e.vy = -440.0;
+                                    e.on_ground = false;
+                                    e.hop_t = 1.0;
+                                }
+                            }
+                        } else {
+                            e.vx = approach(e.vx, e.dir as f32 * spd.max(115.0), 320.0 * dt);
+                        }
+                        e.hop_t = (e.hop_t - dt).max(0.0);
+                    }
+                    e.vy = (e.vy + GRAVITY * dt).min(MAX_FALL);
+                    let r = move_body_raw(&self.level, &mut e.x, &mut e.y, e.w, e.h, &mut e.vx, &mut e.vy, &mut e.on_ground, dt, true, false);
+                    if r.hit_wall && e.anim_state == EnemyAnimState::Attack {
+                        e.anim_state = EnemyAnimState::Idle;
+                    }
+                    e.anim = (e.t * 14.0) as usize % 2;
+                }
+
+                EnemyKind::Pyro => {
+                    // Heavy slow incinerator: advances steadily, telegraphs orange fuel jet, lobs gravity plasma grenades
+                    if !p_dead && abs_dx > 18.0 {
+                        e.dir = if dx > 0.0 { 1 } else { -1 };
+                    }
+                    if e.anim_state == EnemyAnimState::Windup {
+                        e.vx = approach(e.vx, 0.0, 600.0 * dt);
+                        e.telegraph_active = true;
+                        e.telegraph_x = ex + e.dir as f32 * 26.0;
+                        e.telegraph_y = e.y + 6.0;
+                        if e.state_t >= 0.42 {
+                            e.telegraph_active = false;
+                            e.anim_state = EnemyAnimState::Attack;
+                            e.state_t = 0.0;
+                            e.shoot_t = (1.9 - self.stage as f32 * 0.06).max(1.0);
+                            if !p_dead {
+                                let vx = clamp(dx * 1.15, -170.0, 170.0);
+                                let vx = if vx.abs() < 65.0 { e.dir as f32 * 85.0 } else { vx };
+                                pending_bullets.push(PendingBullet {
+                                    x: ex + e.dir as f32 * 8.0,
+                                    y: e.y + 6.0,
+                                    vx,
+                                    vy: -215.0 + clamp(dy * 0.6, -70.0, 30.0),
+                                    w: 7.0, h: 7.0, kind: BulletKind::Acid,
+                                    color: 0xFFFF9A3C, core: 0xFFFFE45C, grav: 480.0, life: 2.5,
+                                });
+                                pending_puffs.push((ex + e.dir as f32 * 9.0, e.y + 6.0, 0xFFFF9A3C, 4));
+                                pending_audio.push(AudioEvent::EnemyShoot);
+                            }
+                        }
+                    } else if e.anim_state == EnemyAnimState::Attack {
+                        e.vx = approach(e.vx, 0.0, 600.0 * dt);
+                        if e.state_t >= 0.25 {
+                            e.anim_state = EnemyAnimState::Move;
+                            e.state_t = 0.0;
+                        }
+                    } else {
+                        let wants_fire = !p_dead && e.shoot_t <= 0.0 && abs_dx < 210.0 && dy.abs() < 120.0;
+                        if wants_fire {
+                            e.anim_state = EnemyAnimState::Windup;
+                            e.state_t = 0.0;
+                            pending_audio.push(AudioEvent::Charge);
+                        } else {
+                            let move_spd = if offscreen_hunter { 120.0 } else if abs_dx > 85.0 { 24.0 } else { 0.0 };
+                            e.vx = approach(e.vx, e.dir as f32 * move_spd, 400.0 * dt);
+                            e.anim_state = if move_spd > 0.0 { EnemyAnimState::Move } else { EnemyAnimState::Idle };
+                        }
+                    }
+                    e.vy = (e.vy + GRAVITY * dt).min(MAX_FALL);
+                    let r = move_body_raw(&self.level, &mut e.x, &mut e.y, e.w, e.h, &mut e.vx, &mut e.vy, &mut e.on_ground, dt, true, false);
+                    if (r.hit_wall || (e.on_ground && !ground_ahead(&self.level, e, e.dir))) && !offscreen_hunter {
+                        e.vx = 0.0;
+                    }
+                    e.anim = (e.t * 6.0) as usize % 2;
+                }
+
+                EnemyKind::Crawler => {
+                    // Low monster: scurries along floors, telegraphs crouch, then charges at high speed!
+                    if e.anim_state == EnemyAnimState::Windup {
+                        e.vx = approach(e.vx, 0.0, 800.0 * dt);
+                        e.telegraph_active = true;
+                        e.telegraph_x = ex + e.dir as f32 * 56.0;
+                        e.telegraph_y = ey;
+                        if e.state_t >= 0.34 {
+                            e.telegraph_active = false;
+                            e.anim_state = EnemyAnimState::Attack;
+                            e.state_t = 0.0;
+                            e.vx = e.dir as f32 * (175.0 + self.stage as f32 * 5.0);
+                            e.vy = -120.0;
+                            e.on_ground = false;
+                            e.ai_cd = 1.4;
+                            pending_audio.push(AudioEvent::Dash);
+                            pending_puffs.push((ex, e.y + e.h, 0xFFFB7185, 4));
+                        }
+                    } else if e.anim_state == EnemyAnimState::Attack {
+                        if e.state_t >= 0.42 || (e.on_ground && e.vx.abs() < 40.0) {
+                            e.anim_state = EnemyAnimState::Move;
+                            e.state_t = 0.0;
+                        }
+                    } else {
+                        if !p_dead && abs_dx > 10.0 && (e.hunter || abs_dx < 160.0) {
+                            e.dir = if dx > 0.0 { 1 } else { -1 };
+                        }
+                        if !p_dead && e.on_ground && e.ai_cd <= 0.0 && abs_dx < 96.0 && dy.abs() < 24.0 {
+                            e.anim_state = EnemyAnimState::Windup;
+                            e.state_t = 0.0;
+                        } else {
+                            let speed = if offscreen_hunter { 150.0 } else { 62.0 + self.stage as f32 * 3.5 };
+                            e.vx = approach(e.vx, e.dir as f32 * speed, 650.0 * dt);
+                            e.anim_state = EnemyAnimState::Move;
+                        }
+                    }
+                    e.vy = (e.vy + GRAVITY * dt).min(MAX_FALL);
+                    let r = move_body_raw(&self.level, &mut e.x, &mut e.y, e.w, e.h, &mut e.vx, &mut e.vy, &mut e.on_ground, dt, true, false);
+                    if (r.hit_wall || (e.on_ground && !ground_ahead(&self.level, e, e.dir))) && !offscreen_hunter {
+                        if e.anim_state == EnemyAnimState::Attack {
+                            e.vx = 0.0;
+                            e.anim_state = EnemyAnimState::Move;
+                        } else {
+                            e.dir *= -1;
+                        }
+                    }
+                    e.anim = (e.t * 13.0) as usize % 2;
+                }
+
+                EnemyKind::Stalker => {
+                    // Tall terrifying predator: stalks, pounces across gaps/catwalks, slams shockwave, enrages below 50% HP
+                    if !e.enraged && e.hp <= e.max_hp * 0.5 {
+                        e.enraged = true;
+                        pending_puffs.push((ex, ey, 0xFFF43F5E, 6));
+                        pending_audio.push(AudioEvent::BossRoar);
+                    }
+                    if e.anim_state == EnemyAnimState::Windup {
+                        e.vx = approach(e.vx, 0.0, 700.0 * dt);
+                        e.telegraph_active = true;
+                        e.telegraph_x = p_cx;
+                        e.telegraph_y = p_cy;
+                        if e.state_t >= if e.enraged { 0.28 } else { 0.42 } {
+                            e.telegraph_active = false;
+                            e.anim_state = EnemyAnimState::Attack;
+                            e.state_t = 0.0;
+                            e.dir = if dx >= 0.0 { 1 } else { -1 };
+                            let jump_x = clamp(dx * 1.4, -175.0, 175.0);
+                            e.vx = if jump_x.abs() < 60.0 { e.dir as f32 * 95.0 } else { jump_x };
+                            e.vy = if dy < -24.0 { -450.0 } else { -350.0 };
+                            e.on_ground = false;
+                            e.ai_cd = if e.enraged { 0.9 } else { 1.4 };
+                            pending_audio.push(AudioEvent::Dash);
+                        }
+                    } else {
+                        if !p_dead && abs_dx > 12.0 && e.on_ground {
+                            e.dir = if dx > 0.0 { 1 } else { -1 };
+                        }
+                        if !p_dead && e.on_ground && e.ai_cd <= 0.0 && abs_dx < 145.0 && dy.abs() < 110.0 {
+                            e.anim_state = EnemyAnimState::Windup;
+                            e.state_t = 0.0;
+                        } else if e.on_ground {
+                            let speed = if offscreen_hunter { 150.0 } else if e.enraged { 82.0 } else { 50.0 + self.stage as f32 * 2.5 };
+                            e.vx = approach(e.vx, e.dir as f32 * speed, 550.0 * dt);
+                            e.anim_state = if e.enraged { EnemyAnimState::FastMove } else { EnemyAnimState::Move };
+                            if !ground_ahead(&self.level, e, e.dir) && !p_dead {
+                                // Leap across pits instead of turning around!
+                                e.vy = -410.0;
+                                e.on_ground = false;
+                            }
+                        }
+                    }
+
+                    e.vy = (e.vy + GRAVITY * dt).min(MAX_FALL);
+                    let r = move_body_raw(&self.level, &mut e.x, &mut e.y, e.w, e.h, &mut e.vx, &mut e.vy, &mut e.on_ground, dt, true, false);
+                    if r.landed && e.anim_state == EnemyAnimState::Attack {
+                        // Heavy claw-slam releases two short ground shock sparks!
+                        pending_puffs.push((ex, e.y + e.h, 0xFFF43F5E, 6));
+                        for sdir in [-1.0f32, 1.0] {
+                            pending_bullets.push(PendingBullet {
+                                x: ex + sdir * 8.0,
+                                y: e.y + e.h - 5.0,
+                                vx: sdir * 135.0,
+                                vy: 0.0,
+                                w: 7.0, h: 7.0, kind: BulletKind::Shockwave,
+                                color: 0xFFF43F5E, core: 0xFFFFE45C, grav: 0.0, life: 0.55,
+                            });
+                        }
+                        e.anim_state = EnemyAnimState::Idle;
+                        e.state_t = 0.0;
+                    }
+                    if r.hit_wall && !offscreen_hunter {
+                        e.vx = -e.vx * 0.5;
+                    }
+                    e.anim = (e.t * if e.enraged { 12.0 } else { 8.0 }) as usize % 2;
+                }
+
+                EnemyKind::Skitter => {
+                    // Erratic alien parasite: scurries & hops in unpredictable arcs toward player, pops acid on death!
                     e.vy = (e.vy + GRAVITY * dt).min(MAX_FALL);
                     if e.on_ground {
-                        e.vx = approach(e.vx, 0.0, 600.0 * dt);
                         e.hop_t -= dt;
+                        let speed = if offscreen_hunter { 150.0 } else { 78.0 + (e.t * 3.0).sin() * 24.0 };
+                        if !p_dead && abs_dx > 8.0 {
+                            e.dir = if dx > 0.0 { 1 } else { -1 };
+                        }
+                        e.vx = approach(e.vx, e.dir as f32 * speed, 700.0 * dt);
+                        e.anim_state = EnemyAnimState::Move;
                         if e.hop_t <= 0.0 && !p_dead {
-                            e.dir = if px + pw / 2.0 > e.x + e.w / 2.0 { 1 } else { -1 };
-                            e.vy = -430.0;
-                            e.vx = e.dir as f32 * (46.0 + self.stage as f32 * 3.0);
+                            e.vy = -310.0 - (e.t * 7.0).sin().abs() * 90.0;
+                            e.vx = e.dir as f32 * (95.0 + self.stage as f32 * 4.0);
                             e.on_ground = false;
-                            e.hop_t = (1.15 - self.stage as f32 * 0.05).max(0.62);
+                            e.hop_t = 0.45 + self.rng.f32() * 0.45;
+                            e.anim_state = EnemyAnimState::FastMove;
                         }
                     }
                     let r = move_body_raw(&self.level, &mut e.x, &mut e.y, e.w, e.h, &mut e.vx, &mut e.vy, &mut e.on_ground, dt, true, false);
                     if r.hit_wall {
+                        e.dir *= -1;
                         e.vx = -e.vx;
                     }
-                    if r.landed {
-                        pending_puffs.push((e.x + e.w / 2.0, e.y + e.h, 0xFFC9A7FF, 3));
-                    }
-                    let cx = e.x + e.w / 2.0;
-                    if cx < e.home_x - 96.0 {
-                        e.x = e.home_x - 96.0;
-                        e.vx = e.vx.abs();
-                    }
-                    if cx > e.home_x + 96.0 {
-                        e.x = e.home_x + 96.0 - e.w;
-                        e.vx = -e.vx.abs();
-                    }
+                    e.anim = (e.t * 15.0) as usize % 2;
                 }
-                EnemyKind::Gunner => {
-                    let speed = 30.0 + self.stage as f32 * 2.0;
-                    let dx = px + pw / 2.0 - (e.x + e.w / 2.0);
-                    let dy = py + ph / 2.0 - (e.y + e.h / 2.0);
-                    let dist = dx.abs();
-                    if !p_dead && dist > 20.0 {
+
+                EnemyKind::PsyEye => {
+                    // Floating psychic alien: hovers smoothly, blinks/teleports away when threatened, fires aimed psychic bolts
+                    let threatened = !p_dead
+                        && e.ai_cd <= 0.0
+                        && incoming_threat.iter().flatten().any(|&(bx, by)| (bx - ex).abs() < 46.0 && (by - ey).abs() < 28.0);
+                    if threatened {
+                        // Phase teleport laterally/vertically with ring burst!
+                        pending_puffs.push((ex, ey, 0xFFC084FC, 6));
+                        let shift_x = if ex > p_cx { 52.0 } else { -52.0 };
+                        let nx = clamp(e.x + shift_x, self.cam_x + 18.0, self.cam_x + VIEW_W_F - 34.0);
+                        let ny = clamp(e.base_y + if self.rng.f32() < 0.5 { -26.0 } else { 22.0 }, 36.0, 165.0);
+                        e.x = nx;
+                        e.y = ny;
+                        e.home_x = nx + e.w * 0.5;
+                        e.ai_cd = 2.4;
+                        e.anim_state = EnemyAnimState::Special;
+                        e.state_t = 0.0;
+                        pending_puffs.push((e.x + e.w * 0.5, e.y + e.h * 0.5, 0xFF4DE2FF, 6));
+                        pending_audio.push(AudioEvent::Dash);
+                    } else {
+                        e.y = e.base_y + (e.t * 2.5 + e.home_x * 0.02).sin() * 11.0;
+                        let target = clamp(p_cx - e.w * 0.5 + if dx > 0.0 { -75.0 } else { 75.0 }, e.home_x - 80.0, e.home_x + 80.0);
+                        e.x += clamp(target - e.x, -44.0 * dt, 44.0 * dt);
                         e.dir = if dx > 0.0 { 1 } else { -1 };
+
+                        if !p_dead && dist < 245.0 {
+                            if e.shoot_t <= 0.35 && e.shoot_t > 0.0 {
+                                e.anim_state = EnemyAnimState::Windup;
+                                e.telegraph_active = true;
+                                e.telegraph_x = p_cx;
+                                e.telegraph_y = p_cy;
+                            } else if e.shoot_t <= 0.0 {
+                                e.telegraph_active = false;
+                                e.shoot_t = (2.1 - self.stage as f32 * 0.07).max(1.1) + self.rng.f32() * 0.4;
+                                e.anim_state = EnemyAnimState::Attack;
+                                e.state_t = 0.0;
+                                let len = dist.max(1.0);
+                                let sp = 135.0 + (self.stage as f32 * 5.0).min(45.0);
+                                pending_bullets.push(PendingBullet {
+                                    x: e.x + e.w * 0.5,
+                                    y: e.y + e.h * 0.5,
+                                    vx: (dx / len) * sp,
+                                    vy: (dy / len) * sp,
+                                    w: 7.0, h: 7.0, kind: BulletKind::Boss,
+                                    color: 0xFFC084FC, core: 0xFF4DE2FF, grav: 0.0, life: 3.0,
+                                });
+                                pending_audio.push(AudioEvent::EnemyShoot);
+                            } else if e.state_t > 0.3 {
+                                e.anim_state = EnemyAnimState::Move;
+                            }
+                        } else {
+                            e.telegraph_active = false;
+                            e.anim_state = EnemyAnimState::Idle;
+                        }
                     }
-                    let moving = !p_dead && dist >= 90.0 && dist > 230.0;
-                    e.vy = (e.vy + GRAVITY * dt).min(MAX_FALL);
-                    e.vx = if moving { e.dir as f32 * speed } else { 0.0 };
-                    let r = move_body_raw(&self.level, &mut e.x, &mut e.y, e.w, e.h, &mut e.vx, &mut e.vy, &mut e.on_ground, dt, true, false);
-                    if r.hit_wall {
-                        e.dir *= -1;
-                    }
-                    if e.on_ground && moving && !ground_ahead(&self.level, e, e.dir) {
-                        e.vx = 0.0;
-                        e.dir *= -1;
-                    }
-                    if !p_dead && e.shoot_t <= 0.0 && dist < 250.0 && dy.abs() < 120.0 && e.y < py + 80.0 {
-                        e.shoot_t = (1.7 - self.stage as f32 * 0.07).max(0.85) + self.rng.f32() * 0.3;
-                        e.burst = 0.25;
-                        let sp = 105.0 + (self.stage as f32 * 6.0).min(60.0);
-                        let len = dx.hypot(dy).max(1.0);
-                        let bx = e.x + e.w / 2.0 + e.dir as f32 * 6.0;
-                        let by = e.y + 7.0;
-                        pending_bullets.push((bx, by, (dx / len) * sp, (dy / len) * sp, 0xFFFF4D6A));
-                        pending_puffs.push((e.x + e.w / 2.0 + e.dir as f32 * 8.0, by, 0xFFFF4D6A, 2));
-                        pending_shoot_sfx = true;
-                    }
-                    e.anim = 0;
+                    e.anim = if e.anim_state == EnemyAnimState::Windup || e.anim_state == EnemyAnimState::Special { 1 } else { 0 };
                 }
+
                 EnemyKind::Sentry => {
+                    // Armored Rail Turret: cycles front shield, locks red laser sight telegraph, then fires high-speed 3-burst
                     e.vy = (e.vy + GRAVITY * dt).min(MAX_FALL);
                     e.vx = 0.0;
                     move_body_raw(&self.level, &mut e.x, &mut e.y, e.w, e.h, &mut e.vx, &mut e.vy, &mut e.on_ground, dt, true, false);
-                    let dx = px + pw / 2.0 - (e.x + e.w / 2.0);
-                    let dy = py + ph / 2.0 - (e.y + e.h / 2.0);
-                    let dist = dx.hypot(dy);
-                    if !p_dead && e.shoot_t <= 0.0 && dist < 270.0 {
-                        e.shoot_t = (1.75 - self.stage as f32 * 0.08).max(0.95);
-                        e.burst = 3.0;
-                        e.anim = 1;
+                    if !p_dead && abs_dx > 8.0 {
+                        e.dir = if dx > 0.0 { 1 } else { -1 };
                     }
-                    if e.burst > 0.0 {
-                        e.anim = 1;
-                        e.timer -= dt;
-                        if e.timer <= 0.0 {
-                            e.timer = 0.16;
-                            e.burst -= 1.0;
-                            let sp = 110.0 + (self.stage as f32 * 7.0).min(70.0);
-                            let len = dist.max(1.0);
-                            pending_bullets.push((e.x + e.w / 2.0, e.y + 6.0, (dx / len) * sp, (dy / len) * sp, 0xFFFFB347));
-                            pending_shoot_sfx = true;
+                    if !p_dead && dist < 275.0 {
+                        if e.burst > 0.0 {
+                            e.shielded = false;
+                            e.telegraph_active = false;
+                            e.anim_state = EnemyAnimState::Attack;
+                            e.timer -= dt;
+                            if e.timer <= 0.0 {
+                                e.timer = 0.14;
+                                e.burst -= 1.0;
+                                let len = dist.max(1.0);
+                                let sp = 175.0 + (self.stage as f32 * 7.0).min(60.0);
+                                pending_bullets.push(PendingBullet {
+                                    x: ex + e.dir as f32 * 6.0,
+                                    y: e.y + 6.0,
+                                    vx: (dx / len) * sp,
+                                    vy: (dy / len) * sp,
+                                    w: 8.0, h: 4.0, kind: BulletKind::Beam,
+                                    color: 0xFFFFB347, core: 0xFFFFFFFF, grav: 0.0, life: 2.8,
+                                });
+                                pending_audio.push(AudioEvent::EnemyShoot);
+                            }
+                        } else if e.shoot_t <= 0.55 && e.shoot_t > 0.0 {
+                            // Opens armor hatch & projects laser sight warning before firing!
+                            e.shielded = false;
+                            e.anim_state = EnemyAnimState::Windup;
+                            e.telegraph_active = true;
+                            e.telegraph_x = p_cx;
+                            e.telegraph_y = p_cy;
+                        } else if e.shoot_t <= 0.0 {
+                            e.shoot_t = (2.1 - self.stage as f32 * 0.07).max(1.15);
+                            e.burst = 3.0;
+                            e.timer = 0.02;
+                            e.shielded = false;
+                            e.telegraph_active = false;
+                            e.anim_state = EnemyAnimState::Attack;
+                        } else {
+                            e.shielded = true;
+                            e.telegraph_active = false;
+                            e.anim_state = EnemyAnimState::Idle;
                         }
                     } else {
-                        e.anim = 0;
+                        e.shielded = true;
+                        e.telegraph_active = false;
+                        e.anim_state = EnemyAnimState::Idle;
                     }
+                    e.anim = if e.shielded { 2 } else if e.anim_state == EnemyAnimState::Windup || e.anim_state == EnemyAnimState::Attack { 1 } else { 0 };
                 }
+
                 EnemyKind::Drone => {
-                    e.y = e.base_y + (e.t * 2.2 + e.home_x * 0.01).sin() * 9.0;
-                    let dx = px + pw / 2.0 - (e.x + e.w / 2.0);
-                    let target = clamp(px + pw / 2.0 - e.w / 2.0, e.home_x - 70.0, e.home_x + 70.0);
-                    e.x += clamp(target - e.x, -26.0 * dt, 26.0 * dt);
+                    // Tactical Hunter Drone: swoops overhead & behind player, drops gravity plasma bombs when aligned
+                    let flank_offset = -self.player.facing as f32 * 44.0;
+                    let target_x = clamp(p_cx - e.w * 0.5 + flank_offset, e.home_x - 90.0, e.home_x + 90.0);
+                    e.x += clamp(target_x - e.x, -56.0 * dt, 56.0 * dt);
+                    e.y = e.base_y + (e.t * 3.1 + e.home_x * 0.02).sin() * 12.0;
                     e.dir = if dx > 0.0 { 1 } else { -1 };
-                    e.anim = (e.t * 9.0) as usize % 2;
-                    if !p_dead && e.shoot_t <= 0.0 && dx.abs() < 240.0 && (e.y - py).abs() < 200.0 {
-                        e.shoot_t = (2.1 - self.stage as f32 * 0.08).max(1.2) + self.rng.f32() * 0.4;
-                        let dy = py + ph / 2.0 - (e.y + e.h / 2.0);
-                        let len = dx.hypot(dy).max(1.0);
-                        let sp = 120.0 + (self.stage as f32 * 5.0).min(50.0);
-                        pending_bullets.push((e.x + e.w / 2.0, e.y + e.h - 2.0, (dx / len) * sp, (dy / len) * sp, 0xFFFF4D6A));
-                        pending_shoot_sfx = true;
+                    e.anim = (e.t * 11.0) as usize % 2;
+                    e.anim_state = EnemyAnimState::Move;
+
+                    if !p_dead && e.shoot_t <= 0.0 && abs_dx < 235.0 && (e.y - py).abs() < 200.0 {
+                        e.shoot_t = (1.85 - self.stage as f32 * 0.07).max(0.95) + self.rng.f32() * 0.35;
+                        e.anim_state = EnemyAnimState::Attack;
+                        if abs_dx < 44.0 && e.y < py - 24.0 {
+                            // Drop gravity plasma mine right above player!
+                            pending_bullets.push(PendingBullet {
+                                x: ex, y: e.y + e.h,
+                                vx: (dx * 0.5).clamp(-35.0, 35.0),
+                                vy: 35.0,
+                                w: 7.0, h: 7.0, kind: BulletKind::Mine,
+                                color: 0xFF4DE2FF, core: 0xFFFFFFFF, grav: 260.0, life: 2.2,
+                            });
+                        } else {
+                            let len = dist.max(1.0);
+                            let sp = 128.0 + (self.stage as f32 * 5.0).min(45.0);
+                            pending_bullets.push(PendingBullet {
+                                x: ex, y: e.y + e.h - 2.0,
+                                vx: (dx / len) * sp,
+                                vy: (dy / len) * sp,
+                                w: 6.0, h: 6.0, kind: BulletKind::Enemy,
+                                color: 0xFF67E8F9, core: 0xFFFFFFFF, grav: 0.0, life: 2.8,
+                            });
+                        }
+                        pending_audio.push(AudioEvent::EnemyShoot);
                     }
                 }
+
+                EnemyKind::SporeHulk => {
+                    // Slow heavy mutant: stomps forward, telegraphs swell, slams ground launching 3 arcing acid spore globs!
+                    if !p_dead && abs_dx > 16.0 {
+                        e.dir = if dx > 0.0 { 1 } else { -1 };
+                    }
+                    if e.anim_state == EnemyAnimState::Windup {
+                        e.vx = approach(e.vx, 0.0, 500.0 * dt);
+                        e.telegraph_active = true;
+                        e.telegraph_x = ex;
+                        e.telegraph_y = e.y + e.h;
+                        if e.state_t >= 0.48 {
+                            e.telegraph_active = false;
+                            e.anim_state = EnemyAnimState::Attack;
+                            e.state_t = 0.0;
+                            e.shoot_t = (2.2 - self.stage as f32 * 0.06).max(1.2);
+                            pending_puffs.push((ex, e.y + e.h, 0xFF84CC16, 6));
+                            pending_audio.push(AudioEvent::Explode { big: false });
+                            for spread_vx in [-95.0f32, 0.0, 95.0] {
+                                pending_bullets.push(PendingBullet {
+                                    x: ex + spread_vx * 0.05,
+                                    y: e.y + 4.0,
+                                    vx: spread_vx + clamp(dx * 0.35, -55.0, 55.0),
+                                    vy: -245.0,
+                                    w: 7.0, h: 7.0, kind: BulletKind::Acid,
+                                    color: 0xFF84CC16, core: 0xFFBEF264, grav: 460.0, life: 2.6,
+                                });
+                            }
+                        }
+                    } else if e.anim_state == EnemyAnimState::Attack {
+                        e.vx = 0.0;
+                        if e.state_t >= 0.35 {
+                            e.anim_state = EnemyAnimState::Move;
+                            e.state_t = 0.0;
+                        }
+                    } else if !p_dead && e.on_ground && e.shoot_t <= 0.0 && abs_dx < 215.0 && dy.abs() < 120.0 {
+                        e.anim_state = EnemyAnimState::Windup;
+                        e.state_t = 0.0;
+                        pending_audio.push(AudioEvent::Charge);
+                    } else {
+                        let speed = if offscreen_hunter { 100.0 } else if abs_dx > 50.0 { 22.0 } else { 0.0 };
+                        e.vx = approach(e.vx, e.dir as f32 * speed, 300.0 * dt);
+                        e.anim_state = if speed > 0.0 { EnemyAnimState::Move } else { EnemyAnimState::Idle };
+                    }
+                    e.vy = (e.vy + GRAVITY * dt).min(MAX_FALL);
+                    let r = move_body_raw(&self.level, &mut e.x, &mut e.y, e.w, e.h, &mut e.vx, &mut e.vy, &mut e.on_ground, dt, true, false);
+                    if (r.hit_wall || (e.on_ground && !ground_ahead(&self.level, e, e.dir))) && !offscreen_hunter {
+                        e.vx = 0.0;
+                    }
+                    e.anim = (e.t * 5.0) as usize % 2;
+                }
+
+                EnemyKind::Vespoid => {
+                    // Winged mutant chimera: swoop-dives toward player with warning line, pulls up firing 2-way acid!
+                    e.dir = if dx > 0.0 { 1 } else { -1 };
+                    if e.anim_state == EnemyAnimState::Windup {
+                        e.telegraph_active = true;
+                        e.telegraph_x = p_cx;
+                        e.telegraph_y = p_cy;
+                        if e.state_t >= 0.36 {
+                            e.telegraph_active = false;
+                            e.anim_state = EnemyAnimState::Attack;
+                            e.state_t = 0.0;
+                            let len = dist.max(1.0);
+                            e.vx = (dx / len) * 165.0;
+                            e.vy = (dy / len) * 145.0;
+                            pending_audio.push(AudioEvent::Dash);
+                        }
+                    } else if e.anim_state == EnemyAnimState::Attack {
+                        e.x += e.vx * dt;
+                        e.y += e.vy * dt;
+                        if e.state_t >= 0.42 || e.y > GROUND_Y - 24.0 {
+                            e.anim_state = EnemyAnimState::Move;
+                            e.state_t = 0.0;
+                            e.ai_cd = 2.0;
+                            if !p_dead {
+                                let base_a = dy.atan2(dx);
+                                for off in [-0.22f32, 0.22] {
+                                    let a = base_a + off;
+                                    pending_bullets.push(PendingBullet {
+                                        x: ex, y: ey,
+                                        vx: a.cos() * 140.0,
+                                        vy: a.sin() * 140.0,
+                                        w: 6.0, h: 6.0, kind: BulletKind::Acid,
+                                        color: 0xFFA3E635, core: 0xFFFFFFFF, grav: 120.0, life: 2.5,
+                                    });
+                                }
+                                pending_audio.push(AudioEvent::EnemyShoot);
+                            }
+                        }
+                    } else {
+                        let tx = clamp(p_cx - e.w * 0.5 + (e.t * 2.1).cos() * 64.0, e.home_x - 95.0, e.home_x + 95.0);
+                        let ty = clamp(e.base_y + (e.t * 3.4).sin() * 14.0, 36.0, 150.0);
+                        e.x += clamp(tx - e.x, -72.0 * dt, 72.0 * dt);
+                        e.y += clamp(ty - e.y, -68.0 * dt, 68.0 * dt);
+                        e.anim_state = EnemyAnimState::FastMove;
+                        if !p_dead && e.ai_cd <= 0.0 && dist < 190.0 {
+                            e.anim_state = EnemyAnimState::Windup;
+                            e.state_t = 0.0;
+                        }
+                    }
+                    e.anim = (e.t * 16.0) as usize % 2;
+                }
+
                 EnemyKind::Pod => {
                     e.y = e.base_y + (e.t * 2.4).sin() * 5.0;
                     e.anim = 0;
+                    e.anim_state = EnemyAnimState::Idle;
                 }
             }
 
@@ -360,32 +896,65 @@ impl Game {
                 e.dead = true;
                 e.dead_t = 1.0;
             }
+            if e.dead && kind == EnemyKind::Skitter && e.dead_t < 0.05 {
+                death_bursts.push((ex, ey, 0.0, 0.0));
+            }
         }
 
-        for (bx, by, vx, vy, col) in pending_bullets {
-            self.add_bullet(bx, by, vx, vy, 6.0, 6.0, 1.0, BulletKind::Enemy, col, 0xFFFFFFFF, 0, 0.0, 3.2);
+        for pb in pending_bullets {
+            self.add_bullet(pb.x, pb.y, pb.vx, pb.vy, pb.w, pb.h, 1.0, pb.kind, pb.color, pb.core, 0, pb.grav, pb.life);
         }
         for (x, y, col, count) in pending_puffs {
             self.puff(x, y, col, count);
         }
-        if pending_shoot_sfx {
-            self.audio_events.push(AudioEvent::EnemyShoot);
+        for (x, y, _, _) in death_bursts {
+            for vx in [-70.0f32, 70.0] {
+                self.add_bullet(x, y, vx, -140.0, 5.0, 5.0, 1.0, BulletKind::Acid, 0xFF38BDF8, 0xFFFFFFFF, 0, 380.0, 1.4);
+            }
+        }
+        for ev in pending_audio {
+            self.audio_events.push(ev);
         }
     }
 
-    pub(super) fn damage_enemy_by_idx(&mut self, idx: usize, dmg: f32) {
+    pub(super) fn damage_enemy_by_idx(&mut self, idx: usize, dmg: f32, bullet_vx: f32, piercing: bool) {
         if self.enemies[idx].dead {
             return;
         }
+        // Check directional armor shield (Sentry turret blocks frontal non-piercing shots when shielded)
+        let e = &self.enemies[idx];
+        let hit_from_front = (bullet_vx > 0.0 && e.dir < 0) || (bullet_vx < 0.0 && e.dir > 0);
+        if e.shielded && hit_from_front && !piercing {
+            let fx = e.x + e.w * 0.5 + e.dir as f32 * 7.0;
+            let fy = e.y + e.h * 0.5;
+            self.audio_events.push(AudioEvent::ShieldBlock);
+            self.burst(fx, fy, 0xFF4DE2FF, 5, 110.0, ParticleShape::Sq);
+            return;
+        }
+
         self.enemies[idx].hp -= dmg;
         self.enemies[idx].hit_flash = 0.1;
+
+        // Subtle physical knockback on non-heavy enemies
+        let is_heavy = match self.enemies[idx].kind {
+            EntityKind::Enemy(k) => k.is_heavy() || k == EnemyKind::Pod,
+            EntityKind::Boss(_) => true,
+        };
+        if !is_heavy && bullet_vx.abs() > 1.0 {
+            self.enemies[idx].vx += bullet_vx.signum() * 34.0;
+        }
+
         if self.enemies[idx].hp <= 0.0 {
             self.kill_enemy_idx(idx);
         } else {
             let cx = self.enemies[idx].x + self.enemies[idx].w / 2.0;
             let cy = self.enemies[idx].y + self.enemies[idx].h / 2.0;
+            let hit_col = match self.enemies[idx].kind {
+                EntityKind::Enemy(k) => k.category().blood_color(),
+                EntityKind::Boss(_) => 0xFFFFFFFF,
+            };
             self.audio_events.push(AudioEvent::Hit);
-            self.burst(cx, cy, 0xFFFFFFFF, 4, 90.0, ParticleShape::Sq);
+            self.burst(cx, cy, hit_col, 4, 95.0, ParticleShape::Sq);
         }
     }
 
@@ -395,31 +964,40 @@ impl Game {
         }
         self.enemies[idx].dead = true;
         self.enemies[idx].dead_t = 0.0;
+        self.enemies[idx].anim_state = EnemyAnimState::Dead;
+        self.enemies[idx].telegraph_active = false;
         let cx = self.enemies[idx].x + self.enemies[idx].w / 2.0;
         let cy = self.enemies[idx].y + self.enemies[idx].h / 2.0;
         let score = self.enemies[idx].score;
         let kind = self.enemies[idx].kind;
-        let col = match kind {
-            EntityKind::Enemy(k) => k.info().color,
-            EntityKind::Boss => 0xFFFFFFFF,
+        let (col, blood_col) = match kind {
+            EntityKind::Enemy(k) => (k.info().color, k.category().blood_color()),
+            EntityKind::Boss(bk) => (bk.core_color(), bk.category().blood_color()),
         };
-        self.burst(cx, cy, col, 12, 180.0, ParticleShape::Shard);
-        self.burst(cx, cy, 0xFFFFFFFF, 5, 120.0, ParticleShape::Sq);
+        self.burst(cx, cy, col, 12, 185.0, ParticleShape::Shard);
+        self.burst(cx, cy, blood_col, 7, 135.0, ParticleShape::Sq);
         self.particles.push(Particle {
             x: cx,
             y: cy,
             vx: 0.0,
             vy: 0.0,
-            life: 0.24,
-            max: 0.24,
-            size: 7,
-            color: 0xFFFFE45C,
+            life: 0.28,
+            max: 0.28,
+            size: 8,
+            color: col,
             grav: 0.0,
             shape: ParticleShape::Ring,
         });
-        self.shake = self.shake.max(3.0);
+        self.shake = self.shake.max(3.5);
         self.audio_events.push(AudioEvent::Explode { big: false });
         self.add_score(score, cx, cy);
+
+        // Skitter explodes into two tiny arcing acid droplets when destroyed!
+        if kind == EntityKind::Enemy(EnemyKind::Skitter) {
+            for vx in [-68.0f32, 68.0] {
+                self.add_bullet(cx, cy, vx, -140.0, 5.0, 5.0, 1.0, BulletKind::Acid, 0xFF38BDF8, 0xFFFFFFFF, 0, 380.0, 1.3);
+            }
+        }
         if kind == EntityKind::Enemy(EnemyKind::Pod) {
             self.spawn_pickup(cx, cy, None);
             self.audio_events.push(AudioEvent::PodBreak);

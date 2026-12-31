@@ -10,8 +10,8 @@ pub use constants::{WeaponInfo, WeaponKind, MAX_HP, STEP, VIEW_H, VIEW_H_F, VIEW
 pub use controls::*;
 pub use synth::SoundBank;
 pub use types::{
-    AudioEvent, GfxSettings, HudState, InputState, Mode, Preset, SaveData, StageSummary, TimeMode,
-    WeatherMode,
+    AudioEvent, CreatureCategory, GfxSettings, HudState, InputState, Mode, Preset, SaveData,
+    StageSummary, TimeMode, WeatherMode,
 };
 pub use ui::{
     draw_pixel_btn, draw_small_btn, draw_touch_overlay, icon_glyph, HitButton, UiAction,

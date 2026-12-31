@@ -2,6 +2,20 @@
 
 All notable player-facing updates to **Funtime** are documented in this file.
 
+## [0.0.7] - 2026-12-31
+### Added
+- **Complete Enemy Overhaul Across Both Games:** Replaced repetitive enemies with distinct creature rosters spanning **Monsters**, **Aliens**, **Humanoids**, **Mechanical**, and **Mutated** categories:
+  - **Sector Raid:** `Trooper` (visor soldier), `Shadow Blade` (agile catwalk-leaping ninja), `Pyro Heavy` (napalm lobber), `Tunnel Hound` (crawling ambush beast), `Abyssal Stalker` (pouncing predator with claw shockwaves & enrage), `Void Mite` (erratic hopping parasite with acid burst), `Astral Watcher` (hovering psychic eye with neural tentacles), `Aegis Turret` (shielded railgun platform), `Hunter Drone` (flanking mine-dropper), `Blight Hulk` (heavy toxic slam mutant), `Chimera Wasp` (dive-swooping winged mutant), plus `Supply Pod`.
+  - **Astro Viper:** `Xeno Scout`, `Void Weaver`, `Nebula Jelly`, `Star Leech`, `Gorgon Eye`, `Blight Pod`, `Bio Mite`, `Corsair Ace`, `Aegis Drone`, and `Rail Probe`, plus collectible space upgrades (`Twin Laser`, `Spread Cannon`, `Shield Cell`, `Hull Repair`, `Overdrive`).
+- **8 Completely Unique Boss Battles:**
+  - **Sector Raid Bosses:** `IRON COLOSSUS` (laser sweeps, cluster missiles & rocket slam), `GORGON MAW` (tentacle bio-leviathan floor stampedes, acid mortars & mite summons), `VOID ARCHITECT` (phase teleports, orbiting crystals, psychic shield & plasma columns), and `CRIMSON COMMANDER` (winged cyber-warlord dash-slashes & bouncing chakrams).
+  - **Astro Viper Bosses:** `DREADNOUGHT MK-IX`, `LEVIATHAN HYDRA`, `ASTRAL OVERMIND`, and `VALKYRIE PRIME` with multi-phase mechanics and distinct telegraphs.
+- **In-Game Changelog Viewer:** Added a **NOTES** button on the CD Player Deck so players can browse release notes and confirm the active `v0.0.7` build directly inside Funtime.
+
+### Improved
+- **Distinct AI, Movement & Telegraphs:** Enemies now crouch-brace, backflip-dodge incoming fire, phase-blink, cycle directional shields, project red laser sight lines, stalk and pounce across catwalks, swoop-dive, and escalate across levels and sectors.
+- **Animations, Combat & Performance:** Added multi-frame pose animations, procedural tentacles/afterimages/ship-banking, category-matched hit reactions and multi-stage death collapses, new procedural SFX (`Dash`, `ShieldBlock`, `Charge`, `BeamFire`, `BossRoar`), and zero-allocation sprite baking with bounded particle pools.
+
 ## [0.0.5] - 2026-12-31
 ### Changed
 - **Unified Pure-Rust Workspace (`Funtime/`):** Consolidated the codebase into a clean modular workspace separating core engine crates (`Utilities`, `Common`, `Core`) from independent game discs (`Sector Raid`, `Astro Viper`) and removed legacy duplicate project folders.

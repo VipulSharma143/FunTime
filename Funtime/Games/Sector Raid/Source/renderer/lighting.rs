@@ -168,7 +168,11 @@ pub fn apply_lighting_and_weather(
         }
         if let Some(boss) = s.boss {
             if !boss.dead {
-                push_l(lights, boss.x + 24.0, boss.y + 30.0, 88.0, 0xFFFF8C33, 0.65);
+                let bcol = match boss.kind {
+                    crate::types::EntityKind::Boss(bk) => bk.core_color(),
+                    _ => 0xFFFF8C33,
+                };
+                push_l(lights, boss.x + boss.w * 0.5, boss.y + boss.h * 0.5, 92.0, bcol, 0.68);
             }
         }
 

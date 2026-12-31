@@ -177,6 +177,37 @@ impl GfxSettings {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CreatureCategory {
+    Monster,
+    Alien,
+    Humanoid,
+    Mechanical,
+    Mutant,
+}
+
+impl CreatureCategory {
+    pub fn label(self) -> &'static str {
+        match self {
+            CreatureCategory::Monster => "MONSTER",
+            CreatureCategory::Alien => "ALIEN",
+            CreatureCategory::Humanoid => "HUMANOID",
+            CreatureCategory::Mechanical => "MECH",
+            CreatureCategory::Mutant => "MUTANT",
+        }
+    }
+
+    pub fn blood_color(self) -> u32 {
+        match self {
+            CreatureCategory::Monster => 0xFFFF6B3A,
+            CreatureCategory::Alien => 0xFF4DE2FF,
+            CreatureCategory::Humanoid => 0xFFFF5D6C,
+            CreatureCategory::Mechanical => 0xFFFFE45C,
+            CreatureCategory::Mutant => 0xFF9BE564,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioEvent {
     Start,
@@ -197,6 +228,11 @@ pub enum AudioEvent {
     StartMusic,
     StopMusic,
     SetMuted(bool),
+    Dash,
+    ShieldBlock,
+    Charge,
+    BeamFire,
+    BossRoar,
 }
 
 /// Persistent player profile and per-game control settings shared across all consoles/hosts.

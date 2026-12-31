@@ -46,13 +46,26 @@ pub struct LevelData {
     pub has_boss: bool,
 }
 
+#[derive(Clone, Copy)]
+enum EncounterSlot {
+    FrontPatrol,
+    FastRush,
+    HeavyRanged,
+    Leaper,
+    Turret,
+    Aerial,
+    MutantBrute,
+    Psychic,
+    Pod,
+}
+
 struct ChunkDef {
     id: &'static str,
     w: usize,
     ground: &'static str,
     plats: &'static [(usize, usize, usize)],
     blocks: &'static [(usize, usize, usize, usize, char)],
-    ents: &'static [(EnemyKind, usize, i32)],
+    ents: &'static [(EncounterSlot, usize, i32)],
     cp: Option<(usize, i32)>,
     min_stage: i32,
     weight: f32,
@@ -60,17 +73,17 @@ struct ChunkDef {
 
 const CHUNKS: &[ChunkDef] = &[
     ChunkDef { id: "start", w: 10, ground: "##########", plats: &[], blocks: &[], ents: &[], cp: None, min_stage: 1, weight: 0.0 },
-    ChunkDef { id: "flat", w: 10, ground: "##########", plats: &[], blocks: &[], ents: &[(EnemyKind::Grunt, 5, 15)], cp: None, min_stage: 1, weight: 1.1 },
+    ChunkDef { id: "flat", w: 10, ground: "##########", plats: &[], blocks: &[], ents: &[(EncounterSlot::FrontPatrol, 6, 15)], cp: None, min_stage: 1, weight: 1.0 },
     ChunkDef {
-        id: "bumps",
-        w: 10,
-        ground: "##########",
-        plats: &[],
+        id: "crawlerDen",
+        w: 12,
+        ground: "############",
+        plats: &[(3, 2, 3), (0, 6, 4)],
         blocks: &[(4, 13, 2, 2, 'x')],
-        ents: &[(EnemyKind::Grunt, 1, 15), (EnemyKind::Grunt, 8, 15)],
+        ents: &[(EncounterSlot::FastRush, 2, 15), (EncounterSlot::FastRush, 9, 15), (EncounterSlot::FrontPatrol, 8, 10)],
         cp: None,
         min_stage: 1,
-        weight: 1.0,
+        weight: 1.1,
     },
     ChunkDef {
         id: "platformIntro",
@@ -78,7 +91,7 @@ const CHUNKS: &[ChunkDef] = &[
         ground: "############",
         plats: &[(3, 1, 4), (0, 4, 4), (1, 7, 4)],
         blocks: &[],
-        ents: &[(EnemyKind::Grunt, 5, 10), (EnemyKind::Grunt, 9, 15)],
+        ents: &[(EncounterSlot::FrontPatrol, 5, 10), (EncounterSlot::FastRush, 9, 15)],
         cp: None,
         min_stage: 1,
         weight: 1.0,
@@ -89,10 +102,10 @@ const CHUNKS: &[ChunkDef] = &[
         ground: "#####..#####",
         plats: &[],
         blocks: &[],
-        ents: &[(EnemyKind::Grunt, 9, 15)],
+        ents: &[(EncounterSlot::FrontPatrol, 9, 15), (EncounterSlot::Aerial, 6, 7)],
         cp: None,
         min_stage: 1,
-        weight: 1.0,
+        weight: 0.95,
     },
     ChunkDef {
         id: "gapWide",
@@ -100,7 +113,7 @@ const CHUNKS: &[ChunkDef] = &[
         ground: "####...#####",
         plats: &[(1, 5, 2)],
         blocks: &[],
-        ents: &[(EnemyKind::Grunt, 10, 15)],
+        ents: &[(EncounterSlot::Aerial, 6, 5), (EncounterSlot::FastRush, 10, 15)],
         cp: None,
         min_stage: 2,
         weight: 0.9,
@@ -111,7 +124,7 @@ const CHUNKS: &[ChunkDef] = &[
         ground: "##############",
         plats: &[(3, 1, 3), (0, 3, 4), (1, 6, 4), (2, 9, 4)],
         blocks: &[],
-        ents: &[(EnemyKind::Grunt, 8, 8), (EnemyKind::Pod, 11, 6)],
+        ents: &[(EncounterSlot::FrontPatrol, 8, 8), (EncounterSlot::Pod, 11, 6)],
         cp: None,
         min_stage: 1,
         weight: 0.95,
@@ -122,7 +135,7 @@ const CHUNKS: &[ChunkDef] = &[
         ground: "###........###",
         plats: &[(3, 2, 10), (1, 4, 6)],
         blocks: &[],
-        ents: &[(EnemyKind::Grunt, 7, 12), (EnemyKind::Runner, 6, 8)],
+        ents: &[(EncounterSlot::FrontPatrol, 7, 12), (EncounterSlot::FastRush, 6, 8), (EncounterSlot::Aerial, 10, 5)],
         cp: None,
         min_stage: 1,
         weight: 1.15,
@@ -133,7 +146,7 @@ const CHUNKS: &[ChunkDef] = &[
         ground: "##############",
         plats: &[(3, 1, 4), (3, 9, 4), (0, 3, 8), (2, 5, 5)],
         blocks: &[(6, 14, 2, 1, 'x')],
-        ents: &[(EnemyKind::Grunt, 4, 15), (EnemyKind::Runner, 7, 6), (EnemyKind::Pod, 11, 12)],
+        ents: &[(EncounterSlot::FastRush, 4, 15), (EncounterSlot::HeavyRanged, 7, 6), (EncounterSlot::Pod, 11, 12)],
         cp: None,
         min_stage: 1,
         weight: 1.1,
@@ -144,7 +157,7 @@ const CHUNKS: &[ChunkDef] = &[
         ground: "##############",
         plats: &[(3, 1, 4), (0, 4, 5), (1, 1, 5), (2, 4, 6), (4, 6, 5)],
         blocks: &[(11, 13, 2, 2, 'x')],
-        ents: &[(EnemyKind::Pod, 8, 4), (EnemyKind::Grunt, 6, 10), (EnemyKind::Grunt, 5, 15)],
+        ents: &[(EncounterSlot::Pod, 8, 4), (EncounterSlot::FrontPatrol, 6, 10), (EncounterSlot::Leaper, 5, 15)],
         cp: None,
         min_stage: 1,
         weight: 0.95,
@@ -155,9 +168,9 @@ const CHUNKS: &[ChunkDef] = &[
         ground: "############",
         plats: &[(3, 1, 10), (1, 3, 6)],
         blocks: &[],
-        ents: &[(EnemyKind::Grunt, 6, 12), (EnemyKind::Grunt, 5, 8)],
+        ents: &[(EncounterSlot::FrontPatrol, 6, 12), (EncounterSlot::Psychic, 5, 5)],
         cp: None,
-        min_stage: 1,
+        min_stage: 2,
         weight: 1.0,
     },
     ChunkDef {
@@ -166,10 +179,10 @@ const CHUNKS: &[ChunkDef] = &[
         ground: "##############",
         plats: &[(3, 1, 3), (3, 10, 3), (1, 3, 8)],
         blocks: &[(4, 11, 6, 1, 'B')],
-        ents: &[(EnemyKind::Grunt, 7, 15), (EnemyKind::Gunner, 6, 8)],
+        ents: &[(EncounterSlot::MutantBrute, 7, 15), (EncounterSlot::HeavyRanged, 6, 8)],
         cp: None,
         min_stage: 2,
-        weight: 1.05,
+        weight: 1.1,
     },
     ChunkDef {
         id: "skyStack",
@@ -177,99 +190,99 @@ const CHUNKS: &[ChunkDef] = &[
         ground: "####^^....^^####",
         plats: &[(3, 2, 12), (1, 4, 8), (4, 6, 4)],
         blocks: &[],
-        ents: &[(EnemyKind::Gunner, 8, 12), (EnemyKind::Drone, 8, 3), (EnemyKind::Hopper, 6, 8)],
-        cp: None,
-        min_stage: 2,
-        weight: 0.95,
-    },
-    ChunkDef {
-        id: "turret",
-        w: 12,
-        ground: "############",
-        plats: &[],
-        blocks: &[(2, 13, 2, 2, 'x')],
-        ents: &[(EnemyKind::Sentry, 7, 15)],
+        ents: &[(EncounterSlot::HeavyRanged, 8, 12), (EncounterSlot::Aerial, 8, 3), (EncounterSlot::Leaper, 6, 8)],
         cp: None,
         min_stage: 2,
         weight: 1.0,
     },
     ChunkDef {
-        id: "gauntlet",
-        w: 14,
-        ground: "###..###..####",
-        plats: &[(0, 6, 2)],
-        blocks: &[],
-        ents: &[(EnemyKind::Runner, 4, 15), (EnemyKind::Grunt, 10, 15)],
+        id: "turretOverwatch",
+        w: 12,
+        ground: "############",
+        plats: &[(0, 2, 4)],
+        blocks: &[(2, 13, 2, 2, 'x')],
+        ents: &[(EncounterSlot::Turret, 8, 15), (EncounterSlot::Psychic, 4, 6)],
         cp: None,
         min_stage: 2,
-        weight: 0.9,
+        weight: 1.05,
     },
-    ChunkDef { id: "spikes", w: 10, ground: "###^##^###", plats: &[], blocks: &[], ents: &[], cp: None, min_stage: 1, weight: 0.7 },
+    ChunkDef {
+        id: "ninjaRooftops",
+        w: 14,
+        ground: "###..####..###",
+        plats: &[(3, 1, 4), (0, 5, 5), (2, 8, 5)],
+        blocks: &[],
+        ents: &[(EncounterSlot::Leaper, 7, 10), (EncounterSlot::FastRush, 10, 6), (EncounterSlot::Aerial, 4, 5)],
+        cp: None,
+        min_stage: 2,
+        weight: 1.05,
+    },
+    ChunkDef {
+        id: "mutantMarsh",
+        w: 14,
+        ground: "##############",
+        plats: &[(3, 2, 3), (1, 7, 4)],
+        blocks: &[(5, 14, 1, 1, 'B')],
+        ents: &[(EncounterSlot::MutantBrute, 8, 15), (EncounterSlot::FastRush, 4, 15), (EncounterSlot::Aerial, 9, 5)],
+        cp: None,
+        min_stage: 3,
+        weight: 1.1,
+    },
+    ChunkDef {
+        id: "bunkerPyro",
+        w: 14,
+        ground: "##############",
+        plats: &[(0, 2, 4), (1, 8, 4)],
+        blocks: &[(5, 12, 2, 3, 'x')],
+        ents: &[(EncounterSlot::HeavyRanged, 9, 15), (EncounterSlot::Turret, 10, 8), (EncounterSlot::Pod, 3, 9)],
+        cp: None,
+        min_stage: 3,
+        weight: 1.05,
+    },
+    ChunkDef {
+        id: "stalkerRuins",
+        w: 14,
+        ground: "#####..#######",
+        plats: &[(3, 2, 4), (0, 7, 5), (2, 3, 4)],
+        blocks: &[],
+        ents: &[(EncounterSlot::Leaper, 9, 10), (EncounterSlot::Psychic, 5, 4), (EncounterSlot::MutantBrute, 11, 15)],
+        cp: None,
+        min_stage: 4,
+        weight: 1.1,
+    },
+    ChunkDef { id: "spikes", w: 10, ground: "###^##^###", plats: &[(3, 3, 4)], blocks: &[], ents: &[(EncounterSlot::Aerial, 5, 7)], cp: None, min_stage: 1, weight: 0.7 },
     ChunkDef {
         id: "pods",
         w: 10,
         ground: "##########",
         plats: &[],
         blocks: &[],
-        ents: &[(EnemyKind::Pod, 4, 12), (EnemyKind::Grunt, 8, 15)],
+        ents: &[(EncounterSlot::Pod, 4, 12), (EncounterSlot::FrontPatrol, 8, 15)],
         cp: None,
         min_stage: 1,
         weight: 1.0,
     },
     ChunkDef {
-        id: "drones",
-        w: 12,
-        ground: "############",
-        plats: &[(0, 3, 4)],
-        blocks: &[],
-        ents: &[(EnemyKind::Drone, 5, 8), (EnemyKind::Drone, 9, 7)],
-        cp: None,
-        min_stage: 2,
-        weight: 1.0,
-    },
-    ChunkDef {
-        id: "hoppers",
-        w: 12,
-        ground: "############",
-        plats: &[(1, 5, 3)],
-        blocks: &[],
-        ents: &[(EnemyKind::Hopper, 2, 15), (EnemyKind::Hopper, 9, 15)],
-        cp: None,
-        min_stage: 2,
-        weight: 0.9,
-    },
-    ChunkDef {
         id: "skyRoad",
         w: 12,
         ground: "####..######",
-        plats: &[(0, 5, 3)],
+        plats: &[(0, 5, 3), (2, 8, 3)],
         blocks: &[],
-        ents: &[(EnemyKind::Drone, 8, 6), (EnemyKind::Gunner, 9, 15)],
+        ents: &[(EncounterSlot::Aerial, 8, 5), (EncounterSlot::HeavyRanged, 9, 15)],
         cp: None,
         min_stage: 3,
-        weight: 0.9,
+        weight: 0.95,
     },
     ChunkDef {
         id: "dense",
         w: 12,
         ground: "#####..#####",
-        plats: &[],
+        plats: &[(3, 1, 3), (1, 7, 4)],
         blocks: &[(7, 13, 2, 2, 'x')],
-        ents: &[(EnemyKind::Gunner, 3, 15), (EnemyKind::Gunner, 8, 15)],
+        ents: &[(EncounterSlot::HeavyRanged, 3, 15), (EncounterSlot::Turret, 9, 8)],
         cp: None,
-        min_stage: 3,
+        min_stage: 4,
         weight: 1.0,
-    },
-    ChunkDef {
-        id: "bridge",
-        w: 12,
-        ground: "###......###",
-        plats: &[(0, 4, 5)],
-        blocks: &[],
-        ents: &[],
-        cp: None,
-        min_stage: 3,
-        weight: 0.85,
     },
     ChunkDef { id: "checkpoint", w: 8, ground: "########", plats: &[], blocks: &[], ents: &[], cp: Some((4, 15)), min_stage: 1, weight: 0.0 },
     ChunkDef { id: "finish", w: 10, ground: "##########", plats: &[], blocks: &[], ents: &[], cp: None, min_stage: 1, weight: 0.0 },
@@ -286,6 +299,61 @@ const CHUNKS: &[ChunkDef] = &[
     },
 ];
 
+/// Maps abstract encounter slots to genuinely distinct stage-appropriate creatures across the 5 biomes.
+fn pick_enemy_for_stage(slot: EncounterSlot, stage: i32, rng: &mut Mulberry32) -> EnemyKind {
+    let r = rng.next_f32();
+    match slot {
+        EncounterSlot::Pod => EnemyKind::Pod,
+        EncounterSlot::FrontPatrol => match stage {
+            1 => if r < 0.72 { EnemyKind::Trooper } else { EnemyKind::Crawler },
+            2 => if r < 0.50 { EnemyKind::Trooper } else { EnemyKind::Assassin },
+            3 => if r < 0.45 { EnemyKind::Trooper } else if r < 0.78 { EnemyKind::Pyro } else { EnemyKind::Crawler },
+            _ => if r < 0.35 { EnemyKind::Trooper } else if r < 0.70 { EnemyKind::Assassin } else { EnemyKind::Stalker },
+        },
+        EncounterSlot::FastRush => match stage {
+            1 => if r < 0.55 { EnemyKind::Crawler } else { EnemyKind::Skitter },
+            2 => if r < 0.52 { EnemyKind::Assassin } else { EnemyKind::Crawler },
+            3 => if r < 0.45 { EnemyKind::Crawler } else if r < 0.75 { EnemyKind::Skitter } else { EnemyKind::Assassin },
+            _ => if r < 0.38 { EnemyKind::Assassin } else if r < 0.72 { EnemyKind::Skitter } else { EnemyKind::Crawler },
+        },
+        EncounterSlot::HeavyRanged => match stage {
+            1 => EnemyKind::Trooper,
+            2 => if r < 0.60 { EnemyKind::Trooper } else { EnemyKind::Sentry },
+            3 => if r < 0.55 { EnemyKind::Pyro } else { EnemyKind::SporeHulk },
+            _ => if r < 0.45 { EnemyKind::Pyro } else if r < 0.78 { EnemyKind::SporeHulk } else { EnemyKind::Sentry },
+        },
+        EncounterSlot::Leaper => match stage {
+            1 => if r < 0.65 { EnemyKind::Crawler } else { EnemyKind::Skitter },
+            2 => if r < 0.65 { EnemyKind::Assassin } else { EnemyKind::Crawler },
+            3 => if r < 0.55 { EnemyKind::Stalker } else { EnemyKind::Assassin },
+            _ => if r < 0.58 { EnemyKind::Stalker } else { EnemyKind::Assassin },
+        },
+        EncounterSlot::Turret => {
+            if stage <= 1 {
+                EnemyKind::Trooper
+            } else {
+                EnemyKind::Sentry
+            }
+        }
+        EncounterSlot::Aerial => match stage {
+            1 => EnemyKind::Drone,
+            2 => if r < 0.55 { EnemyKind::Drone } else { EnemyKind::PsyEye },
+            3 => if r < 0.50 { EnemyKind::Drone } else { EnemyKind::Vespoid },
+            _ => if r < 0.35 { EnemyKind::Vespoid } else if r < 0.70 { EnemyKind::PsyEye } else { EnemyKind::Drone },
+        },
+        EncounterSlot::MutantBrute => match stage {
+            1 => EnemyKind::Crawler,
+            2 => if r < 0.50 { EnemyKind::Crawler } else { EnemyKind::SporeHulk },
+            _ => if r < 0.62 { EnemyKind::SporeHulk } else { EnemyKind::Stalker },
+        },
+        EncounterSlot::Psychic => match stage {
+            1 => EnemyKind::Drone,
+            2 | 3 => EnemyKind::PsyEye,
+            _ => if r < 0.65 { EnemyKind::PsyEye } else { EnemyKind::Vespoid },
+        },
+    }
+}
+
 fn find_chunk(id: &str) -> &'static ChunkDef {
     CHUNKS.iter().find(|c| c.id == id).expect("chunk exists")
 }
@@ -299,7 +367,10 @@ pub fn has_boss(stage: i32) -> bool {
 }
 
 fn is_gap_chunk(id: &str) -> bool {
-    matches!(id, "gapSmall" | "gapWide" | "gauntlet" | "bridge" | "skyRoad" | "contraBridge" | "skyStack")
+    matches!(
+        id,
+        "gapSmall" | "gapWide" | "ninjaRooftops" | "skyRoad" | "contraBridge" | "skyStack" | "stalkerRuins"
+    )
 }
 
 pub fn generate_level(stage: i32, seed: u32) -> LevelData {
@@ -357,6 +428,9 @@ pub fn generate_level(stage: i32, seed: u32) -> LevelData {
             .iter()
             .map(|c| {
                 let mut w = c.weight;
+                if c.min_stage >= 2 && c.min_stage == stage {
+                    w *= 1.35; // Highlight newly unlocked encounter layouts on their debut stage
+                }
                 if c.min_stage >= 3 {
                     w *= 1.0 + ((stage - 3) as f32 * 0.14).clamp(0.0, 0.7);
                 }
@@ -446,7 +520,8 @@ pub fn generate_level(stage: i32, seed: u32) -> LevelData {
                 }
             }
         }
-        for &(kind, col, row) in ch.ents {
+        for &(slot, col, row) in ch.ents {
+            let kind = pick_enemy_for_stage(slot, stage, &mut rng);
             enemies.push(EnemySpawn {
                 kind,
                 x: (base + col) as f32 * TILE_F + TILE_F / 2.0,

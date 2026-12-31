@@ -4,7 +4,7 @@ use crate::engine::RenderSnapshot;
 use crate::level::{is_solid, LevelData, T_BLOCK, T_BRICK, T_EMPTY, T_GROUND, T_METAL, T_PLAT, T_SPIKE};
 use crate::rng::{hash2, FastRng};
 use crate::sprites::{icon_glyph, SpriteBank, SpriteId};
-use crate::types::{BossState, Bullet, BulletKind, Enemy, EntityKind, GfxSettings, Mode, ParticleShape, Pickup, Portal};
+use crate::types::{BossState, Bullet, BulletKind, Enemy, EnemyAnimState, EntityKind, GfxSettings, Mode, ParticleShape, Pickup, Portal};
 
 use super::backdrop::for_each_vent_column;
 use super::themes::{unpack, Theme};
@@ -367,9 +367,9 @@ impl SceneFxState {
             let y = e.y + e.h / 2.0;
             let col = match e.kind {
                 EntityKind::Enemy(k) => k.info().chunk_color,
-                EntityKind::Boss => 0xFF7A3FD0,
+                EntityKind::Boss(bk) => bk.core_color(),
             };
-            let deb_n = ((if e.kind == EntityKind::Boss { 30.0 } else { 7.0 }) * gfx.particles).round() as usize;
+            let deb_n = ((if matches!(e.kind, EntityKind::Boss(_)) { 30.0 } else { 7.0 }) * gfx.particles).round() as usize;
             for _ in 0..deb_n {
                 let vx = (rng.f32() - 0.5) * 170.0;
                 let vy = -80.0 - rng.f32() * 150.0;
@@ -678,61 +678,136 @@ pub fn draw_lost(fb: &mut FrameBuffer, s: &RenderSnapshot<'_>, ox: i32, oy: i32)
 
 #[inline]
 fn enemy_sprite_id(e: &Enemy) -> SpriteId {
-    const GRUNT_WALK: [SpriteId; 4] = [SpriteId::GruntA, SpriteId::GruntC, SpriteId::GruntB, SpriteId::GruntD];
-    const RUNNER_WALK: [SpriteId; 4] = [SpriteId::RunnerA, SpriteId::RunnerC, SpriteId::RunnerB, SpriteId::RunnerD];
-
     match e.kind {
-        EntityKind::Boss => SpriteId::Boss,
+        EntityKind::Boss(bk) => match bk {
+            BossKind::IronColossus => SpriteId::BossColossus,
+            BossKind::GorgonMaw => SpriteId::BossGorgon,
+            BossKind::VoidArchitect => SpriteId::BossArchitect,
+            BossKind::CrimsonCommander => {
+                if e.state == BossState::AttackA {
+                    SpriteId::BossCommanderDash
+                } else {
+                    SpriteId::BossCommander
+                }
+            }
+        },
         EntityKind::Enemy(k) => match k {
-            EnemyKind::Grunt => {
-                if e.on_ground {
-                    GRUNT_WALK[((e.t * 9.0) as usize) & 3]
-                } else if e.anim & 1 == 0 {
-                    SpriteId::GruntA
+            EnemyKind::Trooper => match e.anim_state {
+                EnemyAnimState::Windup | EnemyAnimState::Attack => SpriteId::TrooperCrouch,
+                EnemyAnimState::Idle => SpriteId::TrooperIdle,
+                _ if e.vx.abs() > 4.0 => {
+                    if ((e.t * 8.0) as usize) & 1 == 0 {
+                        SpriteId::TrooperWalkA
+                    } else {
+                        SpriteId::TrooperWalkB
+                    }
+                }
+                _ => SpriteId::TrooperIdle,
+            },
+            EnemyKind::Assassin => match e.anim_state {
+                EnemyAnimState::Attack | EnemyAnimState::Special => SpriteId::AssassinLunge,
+                EnemyAnimState::Windup => SpriteId::AssassinIdle,
+                _ if e.vx.abs() > 6.0 || !e.on_ground => {
+                    if ((e.t * 14.0) as usize) & 1 == 0 {
+                        SpriteId::AssassinRunA
+                    } else {
+                        SpriteId::AssassinRunB
+                    }
+                }
+                _ => SpriteId::AssassinIdle,
+            },
+            EnemyKind::Pyro => match e.anim_state {
+                EnemyAnimState::Windup | EnemyAnimState::Attack => SpriteId::PyroFire,
+                _ if e.vx.abs() > 3.0 => {
+                    if ((e.t * 6.0) as usize) & 1 == 0 {
+                        SpriteId::PyroWalkA
+                    } else {
+                        SpriteId::PyroWalkB
+                    }
+                }
+                _ => SpriteId::PyroWalkA,
+            },
+            EnemyKind::Crawler => match e.anim_state {
+                EnemyAnimState::Attack => SpriteId::CrawlerLunge,
+                EnemyAnimState::Windup => SpriteId::CrawlerB,
+                _ => {
+                    if ((e.t * 13.0) as usize) & 1 == 0 {
+                        SpriteId::CrawlerA
+                    } else {
+                        SpriteId::CrawlerB
+                    }
+                }
+            },
+            EnemyKind::Stalker => match e.anim_state {
+                EnemyAnimState::Attack => SpriteId::StalkerLeap,
+                EnemyAnimState::Windup => SpriteId::StalkerIdle,
+                _ if !e.on_ground => SpriteId::StalkerLeap,
+                _ if e.vx.abs() > 4.0 => {
+                    if ((e.t * 9.0) as usize) & 1 == 0 {
+                        SpriteId::StalkerRunA
+                    } else {
+                        SpriteId::StalkerRunB
+                    }
+                }
+                _ => SpriteId::StalkerIdle,
+            },
+            EnemyKind::Skitter => {
+                if ((e.t * 15.0) as usize) & 1 == 0 {
+                    SpriteId::SkitterA
                 } else {
-                    SpriteId::GruntB
+                    SpriteId::SkitterB
                 }
             }
-            EnemyKind::Runner => {
-                if e.on_ground {
-                    RUNNER_WALK[((e.t * 14.0) as usize) & 3]
-                } else if e.anim & 1 == 0 {
-                    SpriteId::RunnerA
+            EnemyKind::PsyEye => {
+                if matches!(e.anim_state, EnemyAnimState::Windup | EnemyAnimState::Special) {
+                    SpriteId::PsyEyeBlink
                 } else {
-                    SpriteId::RunnerB
+                    SpriteId::PsyEyeIdle
                 }
             }
-            EnemyKind::Gunner => {
-                if e.vx.abs() > 1.0 && (e.t * 6.0) as usize % 2 == 1 {
-                    SpriteId::GunnerStep
+            EnemyKind::Sentry => {
+                if e.shielded {
+                    SpriteId::SentryShield
+                } else if matches!(e.anim_state, EnemyAnimState::Windup | EnemyAnimState::Attack) {
+                    SpriteId::SentryAim
                 } else {
-                    SpriteId::Gunner
-                }
-            }
-            EnemyKind::Hopper => {
-                if !e.on_ground {
-                    SpriteId::HopperJump
-                } else {
-                    SpriteId::Hopper
+                    SpriteId::SentryIdle
                 }
             }
             EnemyKind::Drone => {
-                if e.anim & 1 == 0 {
+                if ((e.t * 12.0) as usize) & 1 == 0 {
                     SpriteId::DroneA
                 } else {
                     SpriteId::DroneB
                 }
             }
-            EnemyKind::Sentry => SpriteId::Sentry,
+            EnemyKind::SporeHulk => match e.anim_state {
+                EnemyAnimState::Windup | EnemyAnimState::Attack => SpriteId::SporeHulkSlam,
+                _ if e.vx.abs() > 3.0 => {
+                    if ((e.t * 5.0) as usize) & 1 == 0 {
+                        SpriteId::SporeHulkWalkA
+                    } else {
+                        SpriteId::SporeHulkWalkB
+                    }
+                }
+                _ => SpriteId::SporeHulkWalkA,
+            },
+            EnemyKind::Vespoid => match e.anim_state {
+                EnemyAnimState::Attack => SpriteId::VespoidDive,
+                _ => {
+                    if ((e.t * 18.0) as usize) & 1 == 0 {
+                        SpriteId::VespoidFlyA
+                    } else {
+                        SpriteId::VespoidFlyB
+                    }
+                }
+            },
             EnemyKind::Pod => SpriteId::Pod,
         },
     }
 }
 
 pub fn draw_enemy(fb: &mut FrameBuffer, sprites: &SpriteBank, e: &Enemy, time: f32, ox: i32, oy: i32, rng: &mut FastRng) {
-    if e.dead {
-        return;
-    }
     let id = enemy_sprite_id(e);
     let spr = sprites.get(id);
     let sw = spr.w as f32;
@@ -741,7 +816,22 @@ pub fn draw_enemy(fb: &mut FrameBuffer, sprites: &SpriteBank, e: &Enemy, time: f
     let x = (e.x + (e.w - sw) / 2.0).round() as i32 + ox;
     let y = (e.y + e.h - sh).round() as i32 + oy;
 
-    if e.kind == EntityKind::Boss {
+    // Smooth multi-frame death collapse & dissolve animation
+    if e.dead {
+        if e.dead_t < 0.45 && !matches!(e.kind, EntityKind::Boss(_)) {
+            let k = (e.dead_t / 0.45).clamp(0.0, 1.0);
+            let squash = (k * (sh * 0.72)).round() as i32;
+            let blink = if ((time * 36.0) as i32) & 1 == 0 { 1.0 } else { 0.45 };
+            let col = match e.kind {
+                EntityKind::Enemy(ek) => ek.info().color,
+                _ => 0xFFFFFFFF,
+            };
+            fb.blit_sprite_tinted(spr, x, y, flip, e.dead_t < 0.08, squash, (1.0 - k) * blink, col, 0.55);
+        }
+        return;
+    }
+
+    if let EntityKind::Boss(bk) = e.kind {
         let jitter = if e.state == BossState::Dying {
             ((rng.f32() - 0.5) * 3.0).round() as i32
         } else {
@@ -752,24 +842,161 @@ pub fn draw_enemy(fb: &mut FrameBuffer, sprites: &SpriteBank, e: &Enemy, time: f
         } else {
             1.0
         };
-        fb.blit_sprite(spr, x + jitter, y, false, e.hit_flash > 0.0, 0, alpha);
+        let bx = x + jitter;
+        let cx = (e.x + e.w * 0.5).round() as i32 + ox;
+        let cy = (e.y + e.h * 0.5).round() as i32 + oy;
+
+        // Boss-specific telegraphs & articulated overlays
+        if e.state != BossState::Dying {
+            match bk {
+                BossKind::IronColossus => {
+                    if e.telegraph_active {
+                        if e.state == BossState::Special {
+                            let tx = e.telegraph_x.round() as i32 + ox;
+                            let ty = e.telegraph_y.round() as i32 + oy;
+                            fb.fill_rect_alpha(tx - 24, ty - 3, 48, 4, 0xFFFF3B5C, 0.55);
+                            fb.draw_line_alpha(cx, cy, tx, ty, 0xFFFF3B5C, 0.40);
+                        } else {
+                            let tx = e.telegraph_x.round() as i32 + ox;
+                            let ty = e.telegraph_y.round() as i32 + oy;
+                            fb.draw_line_alpha(cx, cy, tx, ty, 0xFFFF3B5C, 0.65);
+                        }
+                    }
+                    let fl = 3 + ((time * 30.0).sin() * 2.0).round() as i32;
+                    fb.fill_rect_alpha(bx + 16, y + 44, 5, fl, 0xFF4DE2FF, 0.85);
+                    fb.fill_rect_alpha(bx + 31, y + 44, 5, fl, 0xFF4DE2FF, 0.85);
+                }
+                BossKind::GorgonMaw => {
+                    if e.telegraph_active {
+                        let tx = e.telegraph_x.round() as i32 + ox;
+                        let ty = e.telegraph_y.round() as i32 + oy;
+                        let x0 = cx.min(tx);
+                        let x1 = cx.max(tx);
+                        fb.fill_rect_alpha(x0, ty - 4, (x1 - x0).max(1), 8, 0xFFF43F5E, 0.35);
+                    }
+                    // 4 whipping procedural tentacles
+                    for ti in 0..4 {
+                        let side = if ti < 2 { -1.0 } else { 1.0 };
+                        let root_x = cx as f32 + side * 20.0;
+                        let root_y = cy as f32 + (ti % 2) as f32 * 8.0 - 4.0;
+                        let wave = (time * 5.2 + ti as f32 * 1.4).sin();
+                        let mid_x = root_x + side * (10.0 + wave * 4.0);
+                        let mid_y = root_y - 6.0 + wave * 5.0;
+                        let tip_x = mid_x + side * 9.0;
+                        let tip_y = mid_y + (time * 7.0 + ti as f32).cos() * 7.0;
+                        fb.draw_line_alpha(root_x.round() as i32, root_y.round() as i32, mid_x.round() as i32, mid_y.round() as i32, 0xFF881337, 0.9);
+                        fb.draw_line_alpha(mid_x.round() as i32, mid_y.round() as i32, tip_x.round() as i32, tip_y.round() as i32, 0xFF84CC16, 0.9);
+                    }
+                }
+                BossKind::VoidArchitect => {
+                    if e.telegraph_active {
+                        let base_tx = e.telegraph_x.round() as i32 + ox;
+                        for off in [-76, 0, 76] {
+                            fb.fill_rect_alpha(base_tx + off - 4, oy, 8, VIEW_H as i32, 0xFF22D3EE, 0.28);
+                            fb.fill_rect_alpha(base_tx + off - 1, oy, 2, VIEW_H as i32, 0xFFFFFFFF, 0.50);
+                        }
+                    }
+                    // Orbiting energy crystals
+                    for ci in 0..4 {
+                        let a = time * 2.4 + ci as f32 * std::f32::consts::FRAC_PI_2;
+                        let ox_c = cx + (a.cos() * 31.0).round() as i32;
+                        let oy_c = cy + (a.sin() * 26.0).round() as i32;
+                        fb.fill_diamond_alpha(ox_c, oy_c, 3, 0xFF22D3EE, 0.85);
+                    }
+                    if e.shielded {
+                        fb.draw_circle_ring_alpha(cx, cy, 29, 27, 0xFF4DE2FF, 0.72);
+                    }
+                }
+                BossKind::CrimsonCommander => {
+                    if e.telegraph_active {
+                        let tx = e.telegraph_x.round() as i32 + ox;
+                        let ty = e.telegraph_y.round() as i32 + oy;
+                        fb.draw_line_alpha(cx, cy, tx, ty, 0xFFFF4FA3, 0.78);
+                        fb.fill_diamond_alpha(tx, ty, 4, 0xFFFF4FA3, 0.65);
+                    }
+                    if e.state == BossState::AttackA {
+                        for ghost in 1..=2 {
+                            let gx = bx - (e.vx * 0.028 * ghost as f32).round() as i32;
+                            let gy = y - (e.vy * 0.028 * ghost as f32).round() as i32;
+                            fb.blit_sprite_tinted(spr, gx, gy, flip, false, 0, 0.35 / ghost as f32, 0xFF4DE2FF, 0.6);
+                        }
+                    }
+                }
+            }
+        }
+
+        let (tint_col, tint_amt) = if e.vulnerable > 0.0 {
+            (0xFFFFE45C, 0.25 + 0.15 * (time * 18.0).sin())
+        } else if e.enraged {
+            (0xFFFF3B5C, 0.20)
+        } else {
+            (0, 0.0)
+        };
+        fb.blit_sprite_tinted(spr, bx, y, flip && bk == BossKind::CrimsonCommander, e.hit_flash > 0.0, 0, alpha, tint_col, tint_amt);
         if e.state != BossState::Dying {
             let pulse = 3 + ((time * 8.0).sin() * 1.5).round() as i32;
-            let col = match e.phase {
-                3 => 0xFFFF4747,
-                2 => 0xFFFF9A3C,
-                _ => 0xFFFFE45C,
-            };
-            fb.fill_circle_alpha(x + 24, y + 30, pulse + 4, col, 0.5);
+            fb.fill_circle_alpha(cx, cy, pulse + 4, bk.core_color(), if e.vulnerable > 0.0 { 0.55 } else { 0.28 });
         }
-        let fl = 3 + ((time * 30.0).sin() * 2.0).round() as i32;
-        fb.fill_rect_alpha(x + 15, y + 44, 5, fl, 0xFF4DE2FF, 0.8);
-        fb.fill_rect_alpha(x + 28, y + 44, 5, fl, 0xFF4DE2FF, 0.8);
-        fb.fill_rect_alpha(x + 22, y + 44, 4, (fl - 1).max(1), 0xFF4DE2FF, 0.8);
         return;
     }
 
-    fb.blit_sprite(spr, x, y, flip, e.hit_flash > 0.0, 0, 1.0);
+    let cx = (e.x + e.w * 0.5).round() as i32 + ox;
+    let cy = (e.y + e.h * 0.5).round() as i32 + oy;
+
+    // Enemy telegraphs & procedural animated features
+    if e.telegraph_active {
+        let tx = e.telegraph_x.round() as i32 + ox;
+        let ty = e.telegraph_y.round() as i32 + oy;
+        match e.kind {
+            EntityKind::Enemy(EnemyKind::Sentry | EnemyKind::PsyEye | EnemyKind::Vespoid) => {
+                fb.draw_line_alpha(cx, cy, tx, ty, 0xFFFF3B5C, 0.62);
+                fb.fill_rect_alpha(tx - 1, ty - 1, 3, 3, 0xFFFFE45C, 0.75);
+            }
+            EntityKind::Enemy(EnemyKind::Assassin | EnemyKind::Crawler | EnemyKind::Stalker) => {
+                fb.draw_line_alpha(cx, cy, tx, ty, 0xFFFF4FA3, 0.48);
+            }
+            EntityKind::Enemy(EnemyKind::SporeHulk | EnemyKind::Pyro) => {
+                let r = 9 + ((time * 24.0).sin() * 2.0).round() as i32;
+                fb.fill_circle_alpha(cx, cy, r, if e.kind == EntityKind::Enemy(EnemyKind::Pyro) { 0xFFFF9A3C } else { 0xFF84CC16 }, 0.35);
+            }
+            _ => {}
+        }
+    }
+
+    if e.kind == EntityKind::Enemy(EnemyKind::PsyEye) {
+        // 3 animated neural tentacles trailing beneath PsyEye
+        for ti in -1..=1i32 {
+            let sway = ((time * 6.0 + ti as f32 * 1.3 + e.x * 0.05).sin() * 3.0).round() as i32;
+            fb.draw_line_alpha(cx + ti * 3, y + 12, cx + ti * 4 + sway, y + 19, 0xFFC084FC, 0.85);
+        }
+    }
+
+    if e.kind == EntityKind::Enemy(EnemyKind::Assassin) && matches!(e.anim_state, EnemyAnimState::Attack | EnemyAnimState::Special) {
+        let gx = x - (e.vx * 0.035).round() as i32;
+        fb.blit_sprite_tinted(spr, gx, y, flip, false, 0, 0.38, 0xFFFF4FA3, 0.6);
+    }
+
+    let (tint_col, tint_amt) = if e.enraged {
+        (0xFFFF3B5C, 0.32)
+    } else if e.anim_state == EnemyAnimState::Windup {
+        (0xFFFFE45C, 0.25)
+    } else {
+        (0, 0.0)
+    };
+    let squash = if e.anim_state == EnemyAnimState::Hurt {
+        2
+    } else if e.anim_state == EnemyAnimState::Windup {
+        1
+    } else {
+        0
+    };
+    fb.blit_sprite_tinted(spr, x, y, flip, e.hit_flash > 0.0, squash, 1.0, tint_col, tint_amt);
+
+    if e.shielded {
+        let sx = cx + e.dir * 8;
+        fb.fill_rect_alpha(sx, y + 1, 2, (e.h as i32 - 2).max(4), 0xFF4DE2FF, 0.85);
+    }
+
     if e.max_hp > 1.0 && e.hp < e.max_hp && e.kind != EntityKind::Enemy(EnemyKind::Pod) {
         let bw = (e.w + 4.0).min(20.0).round() as i32;
         let bx = (e.x + e.w / 2.0 - bw as f32 / 2.0).round() as i32 + ox;
@@ -935,6 +1162,41 @@ pub fn draw_bullet(fb: &mut FrameBuffer, b: &Bullet, ox: i32, oy: i32) {
             fb.fill_circle_alpha(icx, icy, 8, 0xFFFF9A3C, 0.35);
             fb.fill_circle_alpha(icx, icy, 5, 0xFFFF6B3A, 1.0);
             fb.fill_circle_alpha(icx, icy, 2, 0xFFFFE45C, 1.0);
+        }
+        BulletKind::Acid => {
+            fb.fill_circle_alpha(icx, icy, 5, b.color, 0.40);
+            fb.fill_circle_alpha(icx, icy, 3, b.color, 1.0);
+            fb.fill_rect(icx - 1, icy - 1, 2, 2, b.core);
+        }
+        BulletKind::Missile => {
+            fb.fill_circle_alpha(icx, icy, 5, 0xFFFF9A3C, 0.35);
+            fb.fill_rect(icx - 2, icy - 2, 5, 5, b.color);
+            fb.fill_rect(icx - 1, icy - 1, 2, 2, b.core);
+            let tx = (cx - ux * 5.0).round() as i32;
+            let ty = (cy - uy * 5.0).round() as i32;
+            fb.fill_rect_alpha(tx - 1, ty - 1, 3, 3, 0xFFCBD5E1, 0.5);
+        }
+        BulletKind::Beam => {
+            for k in -6..=6 {
+                let px = (cx + ux * k as f32).round() as i32;
+                let py = (cy + uy * k as f32).round() as i32;
+                fb.fill_rect(px - 1, py - 1, 3, 3, b.color);
+                fb.fill_rect(px, py, 1, 1, b.core);
+            }
+        }
+        BulletKind::Chakram => {
+            let r = 4;
+            fb.draw_circle_ring_alpha(icx, icy, r + 1, r - 1, b.color, 0.95);
+            fb.fill_diamond_alpha(icx, icy, 2, b.core, 1.0);
+        }
+        BulletKind::Shockwave => {
+            fb.fill_rect_alpha(icx - 5, icy - 6, 10, 12, b.color, 0.72);
+            fb.fill_rect(icx - 2, icy - 4, 4, 8, b.core);
+        }
+        BulletKind::Mine => {
+            let blink = ((b.t * 14.0) as i32) & 1 == 0;
+            fb.fill_circle_alpha(icx, icy, 5, b.color, 0.35);
+            fb.fill_diamond_alpha(icx, icy, 3, if blink { 0xFFFF3B5C } else { b.color }, 1.0);
         }
         BulletKind::Boss | BulletKind::Enemy => {
             let r = if b.kind == BulletKind::Boss { 4 } else { 3 };

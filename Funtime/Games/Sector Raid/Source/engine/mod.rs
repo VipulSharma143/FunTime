@@ -239,6 +239,12 @@ impl Game {
 
     pub fn hud_state(&self) -> HudState {
         let boss = self.boss.as_ref();
+        let boss_name = boss
+            .and_then(|b| match b.kind {
+                EntityKind::Boss(bk) => Some(bk.name()),
+                _ => None,
+            })
+            .unwrap_or(BossKind::for_stage(self.stage).name());
         HudState {
             mode: self.mode,
             score: self.score,
@@ -253,7 +259,7 @@ impl Game {
             boss_active: boss.is_some_and(|b| !b.dead) && self.arena_locked,
             boss_hp: boss.map_or(0.0, |b| b.hp.max(0.0)),
             boss_max: boss.map_or(1.0, |b| b.max_hp.max(1.0)),
-            boss_name: BOSS_NAME,
+            boss_name,
             progress: clamp(self.player.x / self.level.width.max(1.0), 0.0, 1.0),
             muted: self.muted,
             checkpoint: self.player.has_cp,
@@ -618,5 +624,146 @@ mod tests {
         g.tick(STEP);
         let db = g.bullets.last().expect("straight down bullet");
         assert!(db.vx.abs() < 1.0 && db.vy > 300.0, "Expected straight DOWN shot, got ({}, {})", db.vx, db.vy);
+    }
+
+    #[test]
+    fn test_all_enemy_categories_and_stage_progression() {
+        use std::collections::HashSet;
+        let mut seen_kinds = HashSet::new();
+        let mut seen_categories = HashSet::new();
+        for st in 1..=6 {
+            let mut g = Game::new(4242 + st as u64, 0, false);
+            g.start_game();
+            g.stage = st;
+            g.load_stage(st);
+            g.mode = Mode::Playing;
+            for e in &g.enemies {
+                if let EntityKind::Enemy(k) = e.kind {
+                    seen_kinds.insert(k);
+                    seen_categories.insert(k.category());
+                }
+            }
+            // Step simulation with active enemies across the stage
+            for _ in 0..90 {
+                g.input.right = true;
+                g.input.fire = true;
+                g.player.hp = 5;
+                g.player.invuln = 1.0;
+                g.tick(STEP);
+            }
+        }
+        assert!(seen_kinds.len() >= 9, "Expected rich enemy variety across stages, saw {:?}", seen_kinds);
+        assert_eq!(seen_categories.len(), 5, "Expected all 5 creature categories across stages");
+    }
+
+    #[test]
+    fn test_all_four_unique_bosses_and_abilities() {
+        for (stage, expected_kind) in [
+            (3, BossKind::IronColossus),
+            (6, BossKind::GorgonMaw),
+            (9, BossKind::VoidArchitect),
+            (12, BossKind::CrimsonCommander),
+        ] {
+            let mut g = Game::new(9001, 0, false);
+            g.start_game();
+            g.stage = stage;
+            g.load_stage(stage);
+            g.mode = Mode::Playing;
+            assert!(g.level.has_boss);
+            g.player.x = g.arena_x + 70.0;
+            g.player.y = GROUND_ROW as f32 * TILE_F - PLAYER_H;
+            for _ in 0..10 {
+                g.tick(STEP);
+            }
+            let boss = g.boss.as_ref().expect("boss spawned");
+            assert_eq!(boss.kind, EntityKind::Boss(expected_kind));
+            assert_eq!(g.hud_state().boss_name, expected_kind.name());
+
+            // Simulate boss combat for 4 seconds & verify boss executes attacks without panics
+            for _ in 0..240 {
+                g.player.hp = 5;
+                g.player.dead = false;
+                g.player.invuln = 1.0;
+                g.tick(STEP);
+            }
+            assert!(g.boss.is_some());
+        }
+    }
+
+    #[test]
+    fn test_sentry_shield_blocks_normal_and_laser_pierces() {
+        let mut g = Game::new(101, 0, false);
+        g.start_game();
+        g.tick(STEP);
+        g.enemies.clear();
+        let mut sentry = g.make_enemy(EntityKind::Enemy(EnemyKind::Sentry), 180.0, 0.0, GROUND_ROW);
+        sentry.active = true;
+        sentry.dir = -1; // facing left toward player
+        sentry.shielded = true;
+        let start_hp = sentry.hp;
+        g.enemies.push(sentry);
+
+        // Normal pulse shot from left (front) is blocked while shielded
+        g.damage_enemy_by_idx(0, 1.0, 300.0, false);
+        assert_eq!(g.enemies[0].hp, start_hp);
+
+        // Piercing laser penetrates shield
+        g.damage_enemy_by_idx(0, 2.0, 450.0, true);
+        assert_eq!(g.enemies[0].hp, start_hp - 2.0);
+    }
+
+    #[test]
+    fn test_every_enemy_kind_updates_animates_dies_and_renders() {
+        const ALL_KINDS: [EnemyKind; 12] = [
+            EnemyKind::Trooper,
+            EnemyKind::Assassin,
+            EnemyKind::Pyro,
+            EnemyKind::Crawler,
+            EnemyKind::Stalker,
+            EnemyKind::Skitter,
+            EnemyKind::PsyEye,
+            EnemyKind::Sentry,
+            EnemyKind::Drone,
+            EnemyKind::SporeHulk,
+            EnemyKind::Vespoid,
+            EnemyKind::Pod,
+        ];
+
+        let mut g = Game::new(2026, 0, false);
+        let mut renderer = crate::renderer::SoftwareRenderer::new(false);
+        let gfx = GfxSettings::default();
+        g.start_game();
+        g.tick(STEP);
+
+        for &kind in &ALL_KINDS {
+            g.enemies.clear();
+            let mut e = g.make_enemy(EntityKind::Enemy(kind), 180.0, 90.0, GROUND_ROW);
+            e.active = true;
+            e.shielded = false;
+            g.enemies.push(e);
+
+            // Simulate active AI, telegraphs, and animation transitions
+            for _ in 0..45 {
+                g.player.hp = 5;
+                g.player.invuln = 1.0;
+                g.tick(STEP);
+            }
+            let hud = g.hud_state();
+            let snap = g.render_snapshot();
+            renderer.render(&snap, &hud, &gfx, None);
+
+            // Kill enemy and verify death animation frames render cleanly
+            if !g.enemies.is_empty() && !g.enemies[0].dead {
+                let hp = g.enemies[0].hp + 5.0;
+                g.damage_enemy_by_idx(0, hp, 200.0, true);
+            }
+            assert!(g.enemies.is_empty() || g.enemies[0].dead, "{:?} did not die cleanly", kind);
+            for _ in 0..5 {
+                g.tick(STEP);
+                let hud = g.hud_state();
+                let snap = g.render_snapshot();
+                renderer.render(&snap, &hud, &gfx, None);
+            }
+        }
     }
 }

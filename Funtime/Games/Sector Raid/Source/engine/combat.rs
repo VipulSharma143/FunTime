@@ -55,11 +55,12 @@ impl Game {
 
     pub(super) fn update_bullets(&mut self, dt: f32) {
         let mut spawned_from_orbs: Vec<(f32, f32, f32, f32)> = Vec::new();
-        let mut orb_puffs: Vec<(f32, f32)> = Vec::new();
+        let mut orb_puffs: Vec<(f32, f32, u32)> = Vec::new();
         let mut enemy_puffs: Vec<(f32, f32, u32, usize)> = Vec::new();
         let mut hurt_player_hit: Option<(i32, f32)> = None;
-        let mut enemy_hits: Vec<(usize, f32)> = Vec::new();
+        let mut enemy_hits: Vec<(usize, f32, f32, bool)> = Vec::new();
         let mut boss_hit_dmg = 0.0f32;
+        let mut boss_blocked = false;
         let mut boss_hit_puffs: Vec<(f32, f32)> = Vec::new();
         let mut boss_killed = false;
 
@@ -71,11 +72,21 @@ impl Game {
 
         let boss_info = self.boss.as_ref().and_then(|b| {
             if !b.dead && b.state != BossState::Enter && b.state != BossState::Dying {
-                Some((b.id, b.x + 5.0, b.y + 4.0, b.w - 10.0, b.h - 8.0, b.state == BossState::Hover && b.vulnerable <= 0.0))
+                Some((
+                    b.id,
+                    b.x + 4.0,
+                    b.y + 4.0,
+                    b.w - 8.0,
+                    b.h - 8.0,
+                    b.vulnerable > 0.0,
+                    b.shielded,
+                ))
             } else {
                 None
             }
         });
+
+        let floor_limit = GROUND_ROW as f32 * TILE_F - 8.0;
 
         for b in &mut self.bullets {
             b.life -= dt;
@@ -85,16 +96,37 @@ impl Game {
             if b.grav != 0.0 {
                 b.vy = (b.vy + b.grav * dt).min(600.0);
             }
-            if b.kind == BulletKind::Orb && (b.y > GROUND_ROW as f32 * TILE_F - 24.0 || b.life < 1.2) {
+
+            // Bouncing chakram & floor-splashing acid/mine projectiles
+            if b.kind == BulletKind::Chakram && b.y + b.h >= GROUND_ROW as f32 * TILE_F && b.vy > 0.0 {
+                b.y = GROUND_ROW as f32 * TILE_F - b.h;
+                b.vy = -210.0;
+                orb_puffs.push((b.x + b.w * 0.5, b.y + b.h, b.color));
+            }
+            if b.kind == BulletKind::Acid && b.y + b.h >= GROUND_ROW as f32 * TILE_F && b.vy > 0.0 {
+                orb_puffs.push((b.x + b.w * 0.5, GROUND_ROW as f32 * TILE_F - 2.0, b.color));
+                b.life = 0.0;
+                continue;
+            }
+            if b.kind == BulletKind::Mine && (b.y + b.h >= GROUND_ROW as f32 * TILE_F || b.life < 0.25) {
+                for a in [-2.5f32, -1.8, -1.3, -0.6] {
+                    spawned_from_orbs.push((b.x + b.w * 0.5, b.y + b.h * 0.5, a.cos() * 115.0, a.sin() * 115.0));
+                }
+                orb_puffs.push((b.x + b.w * 0.5, b.y + b.h * 0.5, 0xFF4DE2FF));
+                b.life = 0.0;
+                continue;
+            }
+            if b.kind == BulletKind::Orb && (b.y > floor_limit - 16.0 || b.life < 1.2) {
                 let n = 5;
                 for i in 0..n {
                     let a = std::f32::consts::PI * (0.18 + (i as f32 / (n - 1) as f32) * 0.64);
                     spawned_from_orbs.push((b.x + b.w / 2.0, b.y + b.h / 2.0, a.cos() * 120.0, a.sin() * 120.0));
                 }
-                orb_puffs.push((b.x + b.w / 2.0, b.y + b.h / 2.0));
+                orb_puffs.push((b.x + b.w / 2.0, b.y + b.h / 2.0, 0xFFFFB347));
                 b.life = 0.0;
                 continue;
             }
+
             if !b.friendly {
                 if !p_dead && overlaps(b.x, b.y, b.w, b.h, px, py, pw, ph) {
                     hurt_player_hit = Some((b.dmg as i32, b.x + b.w / 2.0));
@@ -106,6 +138,7 @@ impl Game {
             if p_dead {
                 continue;
             }
+            let piercing = b.kind == BulletKind::Laser;
             for (ei, e) in self.enemies.iter().enumerate() {
                 if e.dead || !e.active || b.hits.contains(&e.id) {
                     continue;
@@ -113,7 +146,7 @@ impl Game {
                 if !overlaps(b.x, b.y, b.w, b.h, e.x, e.y, e.w, e.h) {
                     continue;
                 }
-                enemy_hits.push((ei, b.dmg));
+                enemy_hits.push((ei, b.dmg, b.vx, piercing));
                 enemy_puffs.push((b.x + b.w / 2.0, b.y + b.h / 2.0, b.color, 3));
                 if b.pierce > 0 {
                     b.pierce -= 1;
@@ -126,26 +159,32 @@ impl Game {
             if b.life <= 0.0 {
                 continue;
             }
-            if let Some((bid, hbx, hby, hbw, hbh, normal_mult)) = boss_info {
+            if let Some((bid, hbx, hby, hbw, hbh, vuln, shielded)) = boss_info {
                 if !b.hits.contains(&bid) && overlaps(b.x, b.y, b.w, b.h, hbx, hby, hbw, hbh) {
-                    let mult = if normal_mult { 1.0 } else { 1.35 };
                     b.hits.push(bid);
-                    boss_hit_dmg += b.dmg * mult;
-                    boss_hit_puffs.push((b.x + b.w / 2.0, b.y + b.h / 2.0));
-                    if b.pierce > 0 {
-                        b.pierce -= 1;
-                    } else {
+                    if shielded && !piercing {
+                        boss_blocked = true;
+                        boss_hit_puffs.push((b.x + b.w / 2.0, b.y + b.h / 2.0));
                         b.life = 0.0;
+                    } else {
+                        let mult = if vuln { 1.4 } else { 1.0 };
+                        boss_hit_dmg += b.dmg * mult;
+                        boss_hit_puffs.push((b.x + b.w / 2.0, b.y + b.h / 2.0));
+                        if b.pierce > 0 {
+                            b.pierce -= 1;
+                        } else {
+                            b.life = 0.0;
+                        }
                     }
                 }
             }
         }
 
         for (x, y, vx, vy) in spawned_from_orbs {
-            self.add_bullet(x, y, vx, vy, 7.0, 7.0, 1.0, BulletKind::Boss, 0xFFFF9A3C, 0xFFFFE45C, 0, 0.0, 3.0);
+            self.add_bullet(x, y, vx, vy, 6.0, 6.0, 1.0, BulletKind::Boss, 0xFFFF9A3C, 0xFFFFE45C, 0, 0.0, 2.8);
         }
-        for (x, y) in orb_puffs {
-            self.puff(x, y, 0xFFFFB347, 6);
+        for (x, y, col) in orb_puffs {
+            self.puff(x, y, col, 5);
             self.audio_events.push(AudioEvent::Hit);
         }
         for (x, y, col, cnt) in enemy_puffs {
@@ -154,8 +193,14 @@ impl Game {
         if let Some((dmg, from_x)) = hurt_player_hit {
             self.hurt_player(dmg, from_x, true);
         }
-        for (ei, dmg) in enemy_hits {
-            self.damage_enemy_by_idx(ei, dmg);
+        for (ei, dmg, bvx, piercing) in enemy_hits {
+            self.damage_enemy_by_idx(ei, dmg, bvx, piercing);
+        }
+        if boss_blocked {
+            for &(x, y) in &boss_hit_puffs {
+                self.puff(x, y, 0xFF4DE2FF, 4);
+            }
+            self.audio_events.push(AudioEvent::ShieldBlock);
         }
         if boss_hit_dmg > 0.0 {
             for (x, y) in boss_hit_puffs {
@@ -171,6 +216,7 @@ impl Game {
                     boss.timer = 1.5;
                     boss.dead_t = 0.0;
                     boss.hit_flash = 0.0;
+                    boss.telegraph_active = false;
                     boss_killed = true;
                 }
             }
@@ -373,8 +419,8 @@ impl Game {
         }
         if let Some(boss) = self.boss.as_ref() {
             if !boss.dead && boss.state != BossState::Enter && boss.state != BossState::Dying {
-                if overlaps(self.player.x, self.player.y, self.player.w, self.player.h, boss.x + 10.0, boss.y + 10.0, boss.w - 20.0, boss.h - 20.0)
-                    && (boss.state == BossState::Slam || !self.player.on_ground)
+                if overlaps(self.player.x, self.player.y, self.player.w, self.player.h, boss.x + 8.0, boss.y + 8.0, boss.w - 16.0, boss.h - 16.0)
+                    && (matches!(boss.state, BossState::Special | BossState::AttackA) || !self.player.on_ground)
                 {
                     let bx = boss.x + boss.w / 2.0;
                     self.hurt_player(1, bx, true);
@@ -408,7 +454,7 @@ impl Game {
             self.player.jump_cut = true;
             self.player.on_ground = false;
             self.player.y = ey - self.player.h;
-            self.damage_enemy_by_idx(idx, 1.0);
+            self.damage_enemy_by_idx(idx, 1.0, 0.0, true);
             self.puff(px_mid, ey, 0xFFFFFFFF, 5);
             self.audio_events.push(AudioEvent::Hit);
         }

@@ -39,6 +39,10 @@ pub enum UiAction {
     TouchSwapSides,
     TouchSwapJumpFire,
     TouchToggleInvertX,
+    OpenChangelog,
+    CloseChangelog,
+    ChangelogPrev,
+    ChangelogNext,
 }
 
 #[derive(Debug, Clone, Copy)]

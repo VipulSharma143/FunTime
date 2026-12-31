@@ -174,6 +174,11 @@ pub enum SoundId {
     Warning,
     StageClear,
     GameOver,
+    Dash,
+    ShieldBlock,
+    Charge,
+    BeamFire,
+    BossRoar,
     MusicLoop,
 }
 
@@ -198,6 +203,11 @@ impl SoundId {
             AudioEvent::Warning => Some(SoundId::Warning),
             AudioEvent::StageClear => Some(SoundId::StageClear),
             AudioEvent::GameOver => Some(SoundId::GameOver),
+            AudioEvent::Dash => Some(SoundId::Dash),
+            AudioEvent::ShieldBlock => Some(SoundId::ShieldBlock),
+            AudioEvent::Charge => Some(SoundId::Charge),
+            AudioEvent::BeamFire => Some(SoundId::BeamFire),
+            AudioEvent::BossRoar => Some(SoundId::BossRoar),
             _ => None,
         }
     }
@@ -345,6 +355,40 @@ impl SoundBank {
                 render_tone(&mut b, &ToneSpec { f, dur: 0.10, at: i as f32 * 0.07, wave: Wave::Square, vol: 0.16, ..Default::default() });
             }
             list.push((SoundId::Start, encode_wav_i16(&b, SAMPLE_RATE)));
+        }
+        // Dash
+        {
+            let mut b = mk(0.14);
+            render_noise_lp(&mut b, 0.12, 0.16, 0.0, 2200.0, 320.0, &mut rng);
+            render_tone(&mut b, &ToneSpec { f: 520.0, f2: Some(210.0), dur: 0.10, wave: Wave::Triangle, vol: 0.12, ..Default::default() });
+            list.push((SoundId::Dash, encode_wav_i16(&b, SAMPLE_RATE)));
+        }
+        // Shield block
+        {
+            let mut b = mk(0.12);
+            render_tone(&mut b, &ToneSpec { f: 1180.0, f2: Some(1580.0), dur: 0.08, wave: Wave::Triangle, vol: 0.15, ..Default::default() });
+            render_tone(&mut b, &ToneSpec { f: 760.0, f2: Some(440.0), dur: 0.10, wave: Wave::Square, vol: 0.09, ..Default::default() });
+            list.push((SoundId::ShieldBlock, encode_wav_i16(&b, SAMPLE_RATE)));
+        }
+        // Telegraph charge
+        {
+            let mut b = mk(0.24);
+            render_tone(&mut b, &ToneSpec { f: 240.0, f2: Some(680.0), dur: 0.22, wave: Wave::Saw, vol: 0.10, ..Default::default() });
+            list.push((SoundId::Charge, encode_wav_i16(&b, SAMPLE_RATE)));
+        }
+        // Beam fire
+        {
+            let mut b = mk(0.28);
+            render_tone(&mut b, &ToneSpec { f: 960.0, f2: Some(280.0), dur: 0.25, wave: Wave::Saw, vol: 0.16, ..Default::default() });
+            render_noise_lp(&mut b, 0.22, 0.18, 0.0, 3200.0, 600.0, &mut rng);
+            list.push((SoundId::BeamFire, encode_wav_i16(&b, SAMPLE_RATE)));
+        }
+        // Boss roar / phase shift
+        {
+            let mut b = mk(0.55);
+            render_tone(&mut b, &ToneSpec { f: 145.0, f2: Some(58.0), dur: 0.48, wave: Wave::Saw, vol: 0.24, ..Default::default() });
+            render_noise_lp(&mut b, 0.45, 0.24, 0.02, 700.0, 120.0, &mut rng);
+            list.push((SoundId::BossRoar, encode_wav_i16(&b, SAMPLE_RATE)));
         }
         // 4-bar seamless looping chiptune track matching audio.ts
         {

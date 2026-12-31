@@ -167,6 +167,56 @@ impl FrameBuffer {
         self.fill_rect(x + w - 1, y, 1, h, col);
     }
 
+    pub fn draw_rect_border_alpha(&mut self, x: i32, y: i32, w: i32, h: i32, col: u32, alpha: f32) {
+        self.fill_rect_alpha(x, y, w, 1, col, alpha);
+        self.fill_rect_alpha(x, y + h - 1, w, 1, col, alpha);
+        self.fill_rect_alpha(x, y, 1, h, col, alpha);
+        self.fill_rect_alpha(x + w - 1, y, 1, h, col, alpha);
+    }
+
+    /// Fast integer Bresenham line rasterizer with alpha blending.
+    pub fn draw_line_alpha(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: u32, alpha: f32) {
+        if alpha <= 0.004 {
+            return;
+        }
+        let c = unpack(color);
+        let mut cx = x0;
+        let mut cy = y0;
+        let dx = (x1 - x0).abs();
+        let sx = if x0 < x1 { 1 } else { -1 };
+        let dy = -(y1 - y0).abs();
+        let sy = if y0 < y1 { 1 } else { -1 };
+        let mut err = dx + dy;
+        let opaque = alpha >= 0.996;
+        loop {
+            if opaque {
+                self.put_px(cx, cy, c);
+            } else {
+                self.blend_px(cx, cy, c[0], c[1], c[2], alpha);
+            }
+            if cx == x1 && cy == y1 {
+                break;
+            }
+            let e2 = 2 * err;
+            if e2 >= dy {
+                err += dy;
+                cx += sx;
+            }
+            if e2 <= dx {
+                err += dx;
+                cy += sy;
+            }
+        }
+    }
+
+    /// Filled diamond marker useful for telegraphs, gems, and pickups.
+    pub fn fill_diamond_alpha(&mut self, cx: i32, cy: i32, r: i32, color: u32, alpha: f32) {
+        for dy in -r..=r {
+            let half = r - dy.abs();
+            self.fill_rect_alpha(cx - half, cy + dy, half * 2 + 1, 1, color, alpha);
+        }
+    }
+
     pub fn draw_bitmap_icon(&mut self, rows: &[&str], x: i32, y: i32, scale: i32, color: u32) {
         for (ry, row) in rows.iter().enumerate() {
             for (rx, ch) in row.chars().enumerate() {
@@ -212,18 +262,42 @@ impl FrameBuffer {
 
     /// Zero-copy sprite blit directly from `SpritePixels` into `FrameBuffer`.
     pub fn blit_sprite(&mut self, spr: &SpritePixels, x: i32, y: i32, flip: bool, flash: bool, squash: i32, alpha: f32) {
+        self.blit_sprite_tinted(spr, x, y, flip, flash, squash, alpha, 0, 0.0);
+    }
+
+    /// Zero-copy sprite blit with optional vertical squash and color tinting (for status/phase/damage feedback).
+    #[allow(clippy::too_many_arguments)]
+    pub fn blit_sprite_tinted(
+        &mut self,
+        spr: &SpritePixels,
+        x: i32,
+        y: i32,
+        flip: bool,
+        flash: bool,
+        squash: i32,
+        alpha: f32,
+        tint_color: u32,
+        tint_strength: f32,
+    ) {
+        if alpha <= 0.004 {
+            return;
+        }
         let sw = spr.w as i32;
-        let sh = (spr.h as i32 - squash).max(1);
+        let sh = (spr.h as i32 - squash).clamp(1, spr.h as i32 * 2);
         let top = y + squash;
         let pixels = if flash { &spr.flash_rgba } else { &spr.rgba };
         let opaque = alpha >= 0.99;
+        let has_tint = !flash && tint_strength > 0.01;
+        let tc = unpack(tint_color);
+        let ts_fp = (tint_strength.clamp(0.0, 1.0) * 256.0) as u32;
+        let inv_ts = 256 - ts_fp;
 
         for sy in 0..sh {
             let py = top + sy;
             if py < 0 || py >= VIEW_H as i32 {
                 continue;
             }
-            let src_y = (sy * spr.h as i32) / sh;
+            let src_y = ((sy * spr.h as i32) / sh).clamp(0, spr.h as i32 - 1);
             let src_row = src_y as usize * spr.w;
             for sx in 0..sw {
                 let px = x + sx;
@@ -235,11 +309,23 @@ impl FrameBuffer {
                 if pixels[idx + 3] == 0 {
                     continue;
                 }
+                let (r, g, b) = if has_tint {
+                    (
+                        ((pixels[idx] as u32 * inv_ts + tc[0] as u32 * ts_fp) >> 8) as u8,
+                        ((pixels[idx + 1] as u32 * inv_ts + tc[1] as u32 * ts_fp) >> 8) as u8,
+                        ((pixels[idx + 2] as u32 * inv_ts + tc[2] as u32 * ts_fp) >> 8) as u8,
+                    )
+                } else {
+                    (pixels[idx], pixels[idx + 1], pixels[idx + 2])
+                };
                 if opaque {
                     let di = (py as usize * VIEW_W + px as usize) * 4;
-                    self.pixels[di..di + 4].copy_from_slice(&pixels[idx..idx + 4]);
+                    self.pixels[di] = r;
+                    self.pixels[di + 1] = g;
+                    self.pixels[di + 2] = b;
+                    self.pixels[di + 3] = 255;
                 } else {
-                    self.blend_px(px, py, pixels[idx], pixels[idx + 1], pixels[idx + 2], alpha);
+                    self.blend_px(px, py, r, g, b, alpha);
                 }
             }
         }

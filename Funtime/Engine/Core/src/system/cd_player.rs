@@ -78,12 +78,13 @@ impl CdPlayerUi {
         fb.draw_text(&format!("Funtime v{}", crate::APP_VERSION), 10, 8, 1, 0xFF67E8F9);
         fb.draw_text(
             &format!("DISC {:02}/{:02}", self.selected + 1, GAME_CATALOG.len()),
-            132,
+            118,
             8,
             1,
             0xFFFDE047,
         );
 
+        draw_deck_btn(fb, buttons, VIEW_W as i32 - 210, 5, 48, 15, "NOTES", 0xFF1E3A5F, 0xFF67E8F9, UiAction::OpenChangelog);
         draw_deck_btn(fb, buttons, VIEW_W as i32 - 156, 5, 70, 15, "CONTROLS", 0xFF1D4ED8, 0xFFE0F2FE, UiAction::OpenControls);
         draw_deck_btn(fb, buttons, VIEW_W as i32 - 80, 5, 52, 15, "↻ BOOT", 0xFF232946, 0xFFCBD5E1, UiAction::ReplayBoot);
         draw_deck_btn(

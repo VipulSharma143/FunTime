@@ -1,4 +1,4 @@
-use crate::constants::{MAX_HP, VIEW_H, VIEW_W};
+use crate::constants::{BossKind, MAX_HP, VIEW_H, VIEW_W};
 use crate::engine::RenderSnapshot;
 use crate::sprites::{icon_glyph, HERO_FACE_ICON};
 use crate::types::{GfxSettings, HudState, Mode, Preset, StageSummary, TimeMode, WeatherMode};
@@ -22,11 +22,12 @@ pub fn draw_stage_intro(fb: &mut FrameBuffer, s: &RenderSnapshot<'_>, theme: &Th
     fb.draw_text_centered(&theme.name, VIEW_W as i32 / 2, y + 38, 1, 0xFFB6F4FF);
 }
 
-pub fn draw_warning(fb: &mut FrameBuffer, time: f32) {
+pub fn draw_warning(fb: &mut FrameBuffer, time: f32, stage: i32) {
+    let bk = BossKind::for_stage(stage);
     let blink = (time * 8.0).floor() as i32 % 2 == 0;
-    let y = 96;
-    let h = 46;
-    fb.fill_rect_alpha(0, y, VIEW_W as i32, h, 0xFF0E0B16, 0.72);
+    let y = 94;
+    let h = 50;
+    fb.fill_rect_alpha(0, y, VIEW_W as i32, h, 0xFF0E0B16, 0.75);
     let border = if blink { 0xFFFF2E4D } else { 0xFF7A0F22 };
     fb.fill_rect(0, y, VIEW_W as i32, 2, border);
     fb.fill_rect(0, y + h - 2, VIEW_W as i32, 2, border);
@@ -36,8 +37,8 @@ pub fn draw_warning(fb: &mut FrameBuffer, time: f32) {
         fb.fill_rect_alpha(sx, y + 4, 10, 4, stripe, 0.5);
         fb.fill_rect_alpha(sx + 12, y + h - 8, 10, 4, stripe, 0.5);
     }
-    fb.draw_text_centered_outlined("WARNING", VIEW_W as i32 / 2, y + 16, 2, if blink { 0xFFFFE45C } else { 0xFFFF5D6C }, 0xFF0E0B16);
-    fb.draw_text_centered_outlined("BOSS APPROACHING", VIEW_W as i32 / 2, y + h + 8, 1, 0xFFFFFFFF, 0xFF0E0B16);
+    fb.draw_text_centered_outlined("WARNING", VIEW_W as i32 / 2, y + 12, 2, if blink { 0xFFFFE45C } else { 0xFFFF5D6C }, 0xFF0E0B16);
+    fb.draw_text_centered(&format!("{}  //  {}", bk.name(), bk.subtitle()), VIEW_W as i32 / 2, y + 32, 1, 0xFFFFFFFF);
 }
 
 pub fn draw_stage_banner(fb: &mut FrameBuffer, t: f32) {
@@ -125,7 +126,7 @@ pub fn draw_title_overlay(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, hu
     fb.draw_text(concat!("v", env!("CARGO_PKG_VERSION")), VIEW_W as i32 - 46, 11, 1, 0xFF94A3B8);
     fb.draw_text_centered_outlined("SECTOR RAID", VIEW_W as i32 / 2, 44, 4, 0xFFFFE45C, 0xFFD13A2A);
     fb.draw_text_centered("RUN · GUN · SURVIVE", VIEW_W as i32 / 2, 82, 1, 0xFF67E8F9);
-    fb.draw_text_centered("BLAST GRUNT, HOPPER, DRONE & BOSSES.", VIEW_W as i32 / 2, 102, 1, 0xFFCBD5E1);
+    fb.draw_text_centered("FACE HUMANOIDS, MONSTERS, ALIENS, MUTANTS & MECH BOSSES.", VIEW_W as i32 / 2, 102, 1, 0xFFCBD5E1);
     fb.draw_text_centered("COLLECT PODS FOR SPREAD, LASER & SHIELD.", VIEW_W as i32 / 2, 113, 1, 0xFFCBD5E1);
 
     draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2, 138, 128, 24, "▶ START GAME", 0xFFFFD166, 0xFF8A4A10, 0xFF2A0D12, UiAction::StartGame);
