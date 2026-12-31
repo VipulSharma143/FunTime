@@ -3,8 +3,8 @@ use crate::assets::*;
 use crate::config::*;
 use crate::types::*;
 use funtime_common::{
-    AdaptiveDifficulty, ArcadeGame, AudioEvent, DiscInfo, Hotkey, InputState, Mode, NavKey,
-    SaveData, StepOutcome, WeaponKind,
+    AdaptiveDifficulty, ArcadeGame, AudioEvent, DiscInfo, Hotkey, HudVfx, InputState, Mode,
+    NavKey, SaveData, StepOutcome, WeaponKind,
 };
 use funtime_common::{HitButton, UiAction};
 use funtime_utilities::{FastRng, FrameBuffer, VIEW_H_F, VIEW_W_F};
@@ -18,7 +18,10 @@ pub struct AstroViperCartridge {
     pub(super) px: f32,
     pub(super) py: f32,
     pub(super) bank_dir: i8,
+    pub(super) pvx: f32,
+    pub(super) pvy: f32,
     pub(super) hp: i32,
+    pub(super) lives: i32,
     pub(super) shield_t: f32,
     pub(super) weapon: SpaceWeapon,
     pub(super) unlocked_weapons: u8,
@@ -45,6 +48,7 @@ pub struct AstroViperCartridge {
     pub(super) sparks: Vec<Spark>,
     pub(super) floaters: Vec<SpaceFloater>,
     pub(super) difficulty: AdaptiveDifficulty,
+    pub(super) hud_vfx: HudVfx,
     pub(super) sprites: SpaceSpriteBank,
     pub(super) rng: FastRng,
 }
@@ -77,7 +81,10 @@ impl AstroViperCartridge {
             px: VIEW_W_F * 0.5,
             py: VIEW_H_F - PLAYER_START_OFFSET_Y,
             bank_dir: 0,
+            pvx: 0.0,
+            pvy: 0.0,
             hp: START_HP,
+            lives: START_LIVES,
             shield_t: 0.0,
             weapon: SpaceWeapon::Pulse,
             unlocked_weapons: 1,
@@ -104,6 +111,7 @@ impl AstroViperCartridge {
             sparks: Vec::with_capacity(128),
             floaters: Vec::with_capacity(16),
             difficulty: AdaptiveDifficulty::new(),
+            hud_vfx: HudVfx::new(START_HP, START_LIVES),
             sprites: SpaceSpriteBank::new(),
             rng,
         }
@@ -138,7 +146,10 @@ impl AstroViperCartridge {
         self.px = VIEW_W_F * 0.5;
         self.py = VIEW_H_F - PLAYER_START_OFFSET_Y;
         self.bank_dir = 0;
+        self.pvx = 0.0;
+        self.pvy = 0.0;
         self.hp = START_HP;
+        self.lives = START_LIVES;
         self.shield_t = INITIAL_SHIELD_SEC;
         self.weapon = SpaceWeapon::Pulse;
         self.unlocked_weapons = 1;
@@ -152,6 +163,7 @@ impl AstroViperCartridge {
         self.shake = 0.0;
         self.wave_clear_t = 0.0;
         self.kills_since_drop = 0;
+        self.hud_vfx.reset(START_HP, START_LIVES);
         self.pickups.clear();
         self.sparks.clear();
         self.floaters.clear();
@@ -220,35 +232,49 @@ impl AstroViperCartridge {
 
     pub(super) fn spawn_pickup(&mut self, x: f32, y: f32, forced: Option<SpacePickupKind>) {
         let kind = forced.unwrap_or_else(|| {
+            let need_life = self.lives < MAX_LIVES;
             let r = self.rng.f32();
-            if self.hp < START_HP - 1 && r < 0.25 {
-                SpacePickupKind::RepairKit
-            } else if r < 0.30 {
+            if need_life && r < 0.14 {
+                SpacePickupKind::ExtraLife
+            } else if r < 0.36 {
                 SpacePickupKind::TwinLaser
-            } else if r < 0.56 {
+            } else if r < 0.62 {
                 SpacePickupKind::SpreadCannon
-            } else if r < 0.78 {
+            } else if r < 0.82 {
                 SpacePickupKind::ShieldCell
             } else {
                 SpacePickupKind::Overdrive
             }
         });
+        self.spawn_pickup_at(x, y, 26.0, 0.0, kind);
+    }
+
+    pub(super) fn spawn_pickup_at(
+        &mut self,
+        x: f32,
+        y: f32,
+        vy: f32,
+        grace: f32,
+        kind: SpacePickupKind,
+    ) {
         let px = x.clamp(18.0, VIEW_W_F - 18.0);
         let py = y.clamp(34.0, VIEW_H_F - 30.0);
         self.pickups.push(SpacePickup {
             x: px,
             y: py,
-            vy: 26.0,
+            vy,
             kind,
             t: 0.0,
             life: PICKUP_LIFETIME_SEC,
             max_life: PICKUP_LIFETIME_SEC,
+            pickup_grace: grace,
             collected: false,
         });
         self.emit_burst(px, py, kind.color(), 6);
     }
 
     fn apply_pickup(&mut self, kind: SpacePickupKind, out: &mut StepOutcome) {
+        let mut msg = kind.label();
         match kind {
             SpacePickupKind::TwinLaser => {
                 self.weapon = SpaceWeapon::Twin;
@@ -265,21 +291,65 @@ impl AstroViperCartridge {
             SpacePickupKind::ShieldCell => {
                 self.shield_t = 6.0;
             }
-            SpacePickupKind::RepairKit => {
-                self.hp = (self.hp + 1).min(START_HP);
+            SpacePickupKind::ExtraLife => {
+                if self.lives < MAX_LIVES {
+                    self.lives += 1;
+                    out.audio_events.push(AudioEvent::OneUp);
+                } else {
+                    self.score += 300;
+                    if self.score > self.hi {
+                        self.hi = self.score;
+                    }
+                    msg = "MAX LIVES";
+                }
             }
             SpacePickupKind::Overdrive => {
                 self.overdrive_t = OVERDRIVE_SEC;
                 self.weapon_fx_t = 0.40;
             }
         }
-        self.add_floater(self.px, self.py - 12.0, kind.label(), kind.color());
+        self.hud_vfx.update(0.0, self.hp, self.lives);
+        self.add_floater(self.px, self.py - 12.0, msg, kind.color());
         self.emit_burst(self.px, self.py, kind.color(), 10);
-        out.audio_events.push(AudioEvent::Pickup);
+        if kind != SpacePickupKind::ExtraLife {
+            out.audio_events.push(AudioEvent::Pickup);
+        }
     }
 
-    fn hurt_ship(&mut self, out: &mut StepOutcome) {
-        if self.invuln > 0.0 {
+    fn drop_equipped_weapon_and_powerup(&mut self) {
+        let mut dropped_any = false;
+        let base_x = self.px;
+        let base_y = (self.py - 6.0).clamp(36.0, VIEW_H_F - 32.0);
+        let dir = if self.px > VIEW_W_F * 0.5 { -1.0 } else { 1.0 };
+
+        match self.weapon {
+            SpaceWeapon::Twin => {
+                self.spawn_pickup_at(base_x + dir * 20.0, base_y, 18.0, 0.22, SpacePickupKind::TwinLaser);
+                dropped_any = true;
+            }
+            SpaceWeapon::Spread => {
+                self.spawn_pickup_at(base_x + dir * 20.0, base_y, 18.0, 0.22, SpacePickupKind::SpreadCannon);
+                dropped_any = true;
+            }
+            SpaceWeapon::Pulse => {}
+        }
+        if self.overdrive_t > 0.0 {
+            let offset = if dropped_any { -dir * 20.0 } else { dir * 20.0 };
+            self.spawn_pickup_at(base_x + offset, base_y, 18.0, 0.22, SpacePickupKind::Overdrive);
+            dropped_any = true;
+        }
+        if dropped_any {
+            self.weapon = SpaceWeapon::Pulse;
+            self.unlocked_weapons = 1;
+            self.weapon_t = 0.0;
+            self.overdrive_t = 0.0;
+            self.weapon_fx_t = 0.0;
+            self.add_floater(self.px, self.py - 16.0, "WEAPON DROPPED!", 0xFFFF9A3C);
+        }
+    }
+
+    pub(super) fn hurt_ship(&mut self, out: &mut StepOutcome) {
+        if self.invuln > 0.0 || self.mode != Mode::Playing {
             return;
         }
         if self.shield_t > 0.0 {
@@ -290,21 +360,41 @@ impl AstroViperCartridge {
             out.audio_events.push(AudioEvent::ShieldBlock);
             return;
         }
-        self.hp -= 1;
+
+        // Every valid enemy hit removes exactly 1 health point and drops active weapon/power-up.
+        self.hp = (self.hp - 1).max(0);
         self.invuln = INITIAL_INVULN_SEC;
         self.shake = self.shake.max(7.0);
         self.emit_burst(self.px, self.py, BOLT_ENEMY, 18);
-        self.difficulty.record_damage_taken(1, (self.hp.max(0) as f32 / START_HP as f32).clamp(0.0, 1.0));
+        self.difficulty.record_damage_taken(1, (self.hp as f32 / START_HP as f32).clamp(0.0, 1.0));
+        self.drop_equipped_weapon_and_powerup();
+
         if self.hp <= 0 {
+            self.lives = (self.lives - 1).max(0);
             self.difficulty.record_player_death();
-            self.difficulty.record_attempt_failed();
-            self.mode = Mode::GameOver;
-            if self.score > self.hi {
-                self.hi = self.score;
+            if self.lives <= 0 {
+                self.difficulty.record_attempt_failed();
+                self.hp = 0;
+                self.hud_vfx.update(0.0, 0, 0);
+                self.mode = Mode::GameOver;
+                if self.score > self.hi {
+                    self.hi = self.score;
+                }
+                out.audio_events.push(AudioEvent::StopMusic);
+                out.audio_events.push(AudioEvent::GameOver);
+            } else {
+                // Consume 1 life and restore health cleanly to START_HP (3)
+                self.hp = START_HP;
+                self.px = VIEW_W_F * 0.5;
+                self.py = VIEW_H_F - PLAYER_START_OFFSET_Y;
+                self.invuln = 2.2;
+                self.bolts.retain(|b| b.friendly);
+                self.hud_vfx.update(0.0, self.hp, self.lives);
+                self.add_floater(self.px, self.py - 14.0, "LIFE LOST!", 0xFFFF5D6C);
+                out.audio_events.push(AudioEvent::Death);
             }
-            out.audio_events.push(AudioEvent::StopMusic);
-            out.audio_events.push(AudioEvent::GameOver);
         } else {
+            self.hud_vfx.update(0.0, self.hp, self.lives);
             out.audio_events.push(AudioEvent::Hurt);
         }
     }
@@ -348,6 +438,7 @@ impl ArcadeGame for AstroViperCartridge {
         self.wave_banner_t = (self.wave_banner_t - dt).max(0.0);
         self.overdrive_t = (self.overdrive_t - dt).max(0.0);
         self.difficulty.tick(dt, (self.hp as f32 / START_HP as f32).clamp(0.0, 1.0));
+        self.hud_vfx.update(dt, self.hp, self.lives);
         if self.weapon_t > 0.0 {
             self.weapon_t -= dt;
             if self.weapon_t <= 0.0 {
@@ -363,8 +454,10 @@ impl ArcadeGame for AstroViperCartridge {
         let dy = (if input.down { 1.0 } else { 0.0 }) - (if input.up { 1.0 } else { 0.0 });
         self.bank_dir = if dx < -0.1 { -1 } else if dx > 0.1 { 1 } else { 0 };
         let spd_mul = if self.overdrive_t > 0.0 { 1.2 } else { 1.0 };
-        self.px = (self.px + dx * PLAYER_SPEED_X * spd_mul * dt).clamp(PLAYER_MARGIN_X, VIEW_W_F - PLAYER_MARGIN_X);
-        self.py = (self.py + dy * PLAYER_SPEED_Y * spd_mul * dt).clamp(PLAYER_MIN_Y, VIEW_H_F - PLAYER_MARGIN_BOTTOM);
+        self.pvx = dx * PLAYER_SPEED_X * spd_mul;
+        self.pvy = dy * PLAYER_SPEED_Y * spd_mul;
+        self.px = (self.px + self.pvx * dt).clamp(PLAYER_MARGIN_X, VIEW_W_F - PLAYER_MARGIN_X);
+        self.py = (self.py + self.pvy * dt).clamp(PLAYER_MIN_Y, VIEW_H_F - PLAYER_MARGIN_BOTTOM);
 
         if (input.fire || input.jump) && self.fire_cd <= 0.0 {
             let od_mul = if self.overdrive_t > 0.0 { 0.65 } else { 1.0 };
@@ -418,13 +511,18 @@ impl ArcadeGame for AstroViperCartridge {
             }
             p.t += dt;
             p.life -= dt;
+            p.pickup_grace = (p.pickup_grace - dt).max(0.0);
             p.vy = (p.vy - 10.0 * dt).max(4.0);
             p.y = (p.y + p.vy * dt).min(VIEW_H_F - 26.0);
             if p.life <= 0.0001 {
                 p.life = 0.0;
                 continue;
             }
-            if !p.collected && (p.x - self.px).abs() < 15.0 && (p.y - self.py).abs() < 15.0 {
+            if !p.collected
+                && p.pickup_grace <= 0.0
+                && (p.x - self.px).abs() < 15.0
+                && (p.y - self.py).abs() < 15.0
+            {
                 p.collected = true;
                 p.life = 0.0;
                 collected.push(p.kind);
@@ -917,7 +1015,7 @@ mod tests {
 
         // Wave 1 must start at Beginner with bounded active enemies onscreen
         assert_eq!(game.difficulty.tier(), funtime_common::DifficultyTier::Beginner);
-        assert!(game.enemies.len() <= 5, "Wave 1 Beginner should cap initial onscreen enemies, got {}", game.enemies.len());
+        assert!(game.enemies.len() <= 4, "Wave 1 Beginner should cap initial onscreen enemies, got {}", game.enemies.len());
 
         // Skilled performance climbs difficulty
         for sec in 0..45 {
@@ -978,13 +1076,91 @@ mod tests {
         }
         assert_eq!(game.pickups.len(), 0, "Astro Viper pickup must expire after 3s");
 
-        // Verify single collection (never double-applies repair kit)
-        game.hp = 2;
-        game.spawn_pickup(game.px, game.py, Some(SpacePickupKind::RepairKit));
+        // Verify ExtraLife pickup adds 1 life, caps at MAX_LIVES (4), never exceeds 4
+        assert_eq!(game.hp, 3);
+        assert_eq!(game.lives, 2);
+        game.spawn_pickup(game.px, game.py, Some(SpacePickupKind::ExtraLife));
         for _ in 0..3 {
             game.tick(1.0 / 60.0, InputState::default(), &mut out);
         }
-        assert_eq!(game.hp, 3);
+        assert_eq!(game.lives, 3);
         assert!(game.pickups.is_empty());
+
+        game.spawn_pickup(game.px, game.py, Some(SpacePickupKind::ExtraLife));
+        game.tick(1.0 / 60.0, InputState::default(), &mut out);
+        assert_eq!(game.lives, 4);
+        game.spawn_pickup(game.px, game.py, Some(SpacePickupKind::ExtraLife));
+        game.tick(1.0 / 60.0, InputState::default(), &mut out);
+        assert_eq!(game.lives, 4, "Astro Viper lives must never exceed 4");
+    }
+
+    #[test]
+    fn astro_viper_health_lives_and_damage_weapon_drop() {
+        let mut game = AstroViperCartridge::new(717, false);
+        let mut out = StepOutcome::default();
+        game.reset_run(false, &mut out);
+        game.enemies.clear();
+        game.pending_spawns.clear();
+        game.shield_t = 0.0;
+        let mut fb = FrameBuffer::new();
+        let mut btns = Vec::new();
+
+        // 1. Starts with 3 HP, 2 Lives, default clean Viper hull
+        assert_eq!(game.hp, 3);
+        assert_eq!(game.lives, 2);
+        assert_eq!(game.weapon, SpaceWeapon::Pulse);
+        game.render(&mut fb, &mut btns, false);
+        let clean_hull = fb.pixels.clone();
+
+        // 2. Equip TwinLaser -> visual & weapon change; invulnerable hit must NOT drop weapon
+        game.spawn_pickup(game.px, game.py, Some(SpacePickupKind::TwinLaser));
+        game.tick(1.0 / 60.0, InputState::default(), &mut out);
+        assert_eq!(game.weapon, SpaceWeapon::Twin);
+        btns.clear();
+        game.render(&mut fb, &mut btns, false);
+        assert_ne!(clean_hull, fb.pixels);
+
+        game.pickups.clear();
+        game.invuln = 1.0;
+        game.hurt_ship(&mut out); // ignored during invuln
+        assert_eq!(game.hp, 3);
+        assert_eq!(game.weapon, SpaceWeapon::Twin);
+        assert!(game.pickups.is_empty());
+
+        // 3. Valid enemy hit removes exact 1 HP, drops TwinLaser onto playfield, restores Pulse & removes wing pods
+        game.invuln = 0.0;
+        game.hurt_ship(&mut out);
+        assert_eq!(game.hp, 2);
+        assert_eq!(game.weapon, SpaceWeapon::Pulse);
+        assert_eq!(game.pickups.len(), 1);
+        assert_eq!(game.pickups[0].kind, SpacePickupKind::TwinLaser);
+
+        // Wait past 0.22s drop grace, then move ship to recollect dropped TwinLaser within 3s window
+        for _ in 0..16 {
+            game.invuln = 0.5;
+            game.tick(1.0 / 60.0, InputState::default(), &mut out);
+        }
+        assert_eq!(game.pickups.len(), 1);
+        game.px = game.pickups[0].x;
+        game.py = game.pickups[0].y;
+        game.tick(1.0 / 60.0, InputState::default(), &mut out);
+        assert_eq!(game.weapon, SpaceWeapon::Twin);
+        assert!(game.pickups.is_empty());
+
+        // 4. Losing all 3 HP consumes 1 life and restores HP to 3 cleanly; 0 lives triggers GameOver
+        game.hp = 1;
+        game.invuln = 0.0;
+        game.hurt_ship(&mut out);
+        assert_eq!(game.lives, 1);
+        assert_eq!(game.hp, 3);
+        assert_eq!(game.mode, Mode::Playing);
+        assert!(game.hud_vfx.life_lost_t > 0.0);
+
+        // Drain second life -> GameOver
+        game.hp = 1;
+        game.invuln = 0.0;
+        game.hurt_ship(&mut out);
+        assert_eq!(game.lives, 0);
+        assert_eq!(game.mode, Mode::GameOver);
     }
 }

@@ -5,7 +5,7 @@ pub mod physics;
 pub mod player;
 
 use crate::constants::*;
-use crate::level::{expected_stage_time, generate_level, LevelData};
+use crate::level::{expected_stage_time, generate_level_with_complexity, LevelData};
 use crate::rng::FastRng;
 use crate::types::*;
 
@@ -25,7 +25,6 @@ pub struct RenderSnapshot<'a> {
     pub particles: &'a [Particle],
     pub floaters: &'a [Floater],
     pub pickups: &'a [Pickup],
-    pub lost: &'a [LostPowerUp],
     pub portal: Option<&'a Portal>,
     pub boss: Option<&'a Enemy>,
     pub boss_intro: f32,
@@ -53,13 +52,13 @@ pub struct Game {
     pub particles: Vec<Particle>,
     pub floaters: Vec<Floater>,
     pub pickups: Vec<Pickup>,
-    pub lost: Vec<LostPowerUp>,
     pub portal: Option<Portal>,
     pub boss: Option<Enemy>,
 
     pub spawn_t: f32,
     pub spawn_index: usize,
     pub kills_since_drop: u32,
+    pub hud_vfx: HudVfx,
     pub cam_x: f32,
     pub time: f32,
     pub stage_time: f32,
@@ -93,9 +92,9 @@ impl Game {
             stage: 1,
             score: 0,
             hi: saved_hi.max(0),
-            lives: 3,
+            lives: START_LIVES,
             muted,
-            level: generate_level(1, level_seed),
+            level: generate_level_with_complexity(1, level_seed, 0.12),
             seed: level_seed,
             player: Self::make_player(40.0, GROUND_ROW as f32 * TILE_F - 16.0),
             enemies: Vec::with_capacity(32),
@@ -103,12 +102,12 @@ impl Game {
             particles: Vec::with_capacity(256),
             floaters: Vec::with_capacity(24),
             pickups: Vec::with_capacity(16),
-            lost: Vec::with_capacity(8),
             portal: None,
             boss: None,
             spawn_t: SPAWN_FIRST_DELAY,
             spawn_index: 0,
             kills_since_drop: 0,
+            hud_vfx: HudVfx::new(START_HP, START_LIVES),
             cam_x: 0.0,
             time: 0.0,
             stage_time: 0.0,
@@ -154,11 +153,12 @@ impl Game {
     pub fn start_game(&mut self) {
         self.stage = 1;
         self.score = 0;
-        self.lives = 3;
+        self.lives = START_LIVES;
         self.next_life_at = 6000;
         self.seed = ((self.rng.next_u64() % 90000) + 1) as u32;
         self.difficulty = AdaptiveDifficulty::new();
         self.load_stage(1);
+        self.hud_vfx.reset(START_HP, START_LIVES);
         self.mode = Mode::Playing;
         self.clear_reported = false;
         self.stage_summary = None;
@@ -185,6 +185,7 @@ impl Game {
         self.player.unlocked_weapons = unlocked;
         self.player.rapid = rapid;
         self.player.shield = shield;
+        self.hud_vfx.reset(self.player.hp, self.lives);
         self.mode = Mode::Playing;
         self.clear_reported = false;
         self.stage_summary = None;
@@ -194,8 +195,9 @@ impl Game {
 
     pub fn retry_stage(&mut self) {
         self.difficulty.record_attempt_failed();
-        self.lives = 3;
+        self.lives = START_LIVES;
         self.load_stage(self.stage);
+        self.hud_vfx.reset(START_HP, START_LIVES);
         self.mode = Mode::Playing;
         self.clear_reported = false;
         self.stage_summary = None;
@@ -264,9 +266,10 @@ impl Game {
             score: self.score,
             hi: self.hi,
             stage: self.stage,
-            hp: self.player.hp.max(0),
+            hp: self.player.hp.clamp(0, MAX_HP),
             max_hp: MAX_HP,
-            lives: self.lives,
+            lives: self.lives.clamp(0, MAX_LIVES),
+            vfx: self.hud_vfx,
             weapon: self.player.weapon,
             rapid: self.player.rapid,
             shield: self.player.shield,
@@ -295,7 +298,6 @@ impl Game {
             particles: &self.particles,
             floaters: &self.floaters,
             pickups: &self.pickups,
-            lost: &self.lost,
             portal: self.portal.as_ref(),
             boss: self.boss.as_ref(),
             boss_intro: if title { 0.0 } else { self.boss_intro },
@@ -308,7 +310,8 @@ impl Game {
     }
 
     pub fn load_stage(&mut self, stage: i32) {
-        self.level = generate_level(stage, self.seed);
+        let complexity = self.difficulty.profile().encounter_complexity;
+        self.level = generate_level_with_complexity(stage, self.seed, complexity);
         self.arena_x = self.level.arena_x;
         self.arena_locked = false;
         self.boss = None;
@@ -318,7 +321,6 @@ impl Game {
         self.particles.clear();
         self.floaters.clear();
         self.pickups.clear();
-        self.lost.clear();
         self.spawn_t = SPAWN_FIRST_DELAY;
         self.spawn_index = 0;
         self.kills_since_drop = 0;
@@ -400,13 +402,13 @@ impl Game {
         self.stage_time += dt;
         let hp_ratio = (self.player.hp as f32 / MAX_HP as f32).clamp(0.0, 1.0);
         self.difficulty.tick(dt, hp_ratio);
+        self.hud_vfx.update(dt, self.player.hp, self.lives);
         if self.boss_intro > 0.0 {
             self.boss_intro -= dt;
         }
         self.update_player(dt);
         self.update_spawner(dt);
         self.update_enemies(dt);
-        self.update_lost(dt);
         self.update_boss(dt);
         self.update_bullets(dt);
         self.update_pickups(dt);
@@ -490,7 +492,7 @@ mod tests {
             if g.mode != Mode::Playing {
                 break;
             }
-            g.player.hp = 5;
+            g.player.hp = MAX_HP;
             g.player.dead = false;
             g.player.invuln = 5.0;
             g.tick(STEP);
@@ -527,7 +529,7 @@ mod tests {
             g.player.vx = 0.0;
             g.player.vy = 0.0;
             g.player.on_ground = true;
-            g.player.hp = 5;
+            g.player.hp = MAX_HP;
             g.player.invuln = 1.0;
             g.player.facing = if bx > g.player.x + g.player.w / 2.0 { 1 } else { -1 };
             g.input = InputState { fire: true, ..Default::default() };
@@ -665,7 +667,7 @@ mod tests {
             for _ in 0..90 {
                 g.input.right = true;
                 g.input.fire = true;
-                g.player.hp = 5;
+                g.player.hp = MAX_HP;
                 g.player.invuln = 1.0;
                 g.tick(STEP);
             }
@@ -699,7 +701,7 @@ mod tests {
 
             // Simulate boss combat for 4 seconds & verify boss executes attacks without panics
             for _ in 0..240 {
-                g.player.hp = 5;
+                g.player.hp = MAX_HP;
                 g.player.dead = false;
                 g.player.invuln = 1.0;
                 g.tick(STEP);
@@ -762,7 +764,7 @@ mod tests {
 
             // Simulate active AI, telegraphs, and animation transitions
             for _ in 0..45 {
-                g.player.hp = 5;
+                g.player.hp = MAX_HP;
                 g.player.invuln = 1.0;
                 g.tick(STEP);
             }
@@ -927,15 +929,128 @@ mod tests {
         }
         assert_eq!(g.pickups.len(), 0, "Pickup must be removed automatically after 3 seconds");
 
-        // Verify player moves onto pickup and collects it cleanly ONCE (never double-collected)
-        g.player.hp = 2;
-        g.spawn_pickup(g.player.x + 2.0, g.player.y + 2.0, Some(PickupKind::Health));
+        // Verify player moves onto Extra Life pickup and collects it ONCE, capping lives at MAX_LIVES (4)
+        g.start_game();
+        g.tick(STEP);
+        assert_eq!(g.player.hp, 3);
+        assert_eq!(g.lives, 2);
+        g.spawn_pickup(g.player.x + 2.0, g.player.y + 2.0, Some(PickupKind::Life));
         g.pickups[0].on_ground = true;
-        assert_eq!(g.pickups.len(), 1);
         for _ in 0..3 {
             g.tick(STEP);
         }
-        assert_eq!(g.player.hp, 3, "Health pickup should apply exactly +1 HP once");
+        assert_eq!(g.lives, 3);
         assert!(g.pickups.is_empty(), "Collected pickup must be removed immediately");
+
+        // Collect 2 more Extra Life pickups -> must cap at MAX_LIVES (4)
+        g.spawn_pickup(g.player.x + 2.0, g.player.y + 2.0, Some(PickupKind::Life));
+        g.pickups[0].on_ground = true;
+        for _ in 0..3 {
+            g.tick(STEP);
+        }
+        assert_eq!(g.lives, 4);
+        g.spawn_pickup(g.player.x + 2.0, g.player.y + 2.0, Some(PickupKind::Life));
+        g.pickups[0].on_ground = true;
+        for _ in 0..3 {
+            g.tick(STEP);
+        }
+        assert_eq!(g.lives, 4, "Lives must never exceed MAX_LIVES (4)");
+    }
+
+    #[test]
+    fn test_health_lives_and_damage_weapon_drop_flow() {
+        let mut g = Game::new(5150, 0, false);
+        let mut renderer = crate::renderer::SoftwareRenderer::new(false);
+        let gfx = GfxSettings::default();
+        g.start_game();
+        g.enemies.clear();
+        g.bullets.clear();
+        g.pickups.clear();
+        g.tick(STEP);
+
+        // 1. Starts with exact 3 HP, 2 Lives, default unarmed Pulse
+        assert_eq!(g.player.hp, 3);
+        assert_eq!(g.lives, 2);
+        assert_eq!(g.player.weapon, WeaponKind::Pulse);
+
+        // Record bare-hand baseline player frame
+        renderer.render(&g.render_snapshot(), &g.hud_state(), &gfx, None);
+        let default_frame = renderer.frame().to_vec();
+
+        // 2. Taking a hit with no equipped special weapon/power-up deals 1 HP and drops NOTHING
+        g.player.invuln = 0.0;
+        g.hurt_player(1, g.player.x + 20.0, true);
+        assert_eq!(g.player.hp, 2);
+        assert!(g.pickups.is_empty(), "No weapon/power-up equipped -> nothing dropped");
+
+        // 3. Ignored hit during invulnerability does zero damage and drops nothing
+        g.spawn_pickup(g.player.x + 2.0, g.player.y + 2.0, Some(PickupKind::Laser));
+        g.tick(STEP);
+        assert_eq!(g.player.weapon, WeaponKind::Laser);
+        renderer.render(&g.render_snapshot(), &g.hud_state(), &gfx, None);
+        let armed_frame = renderer.frame().to_vec();
+        assert_ne!(default_frame, armed_frame, "Equipped Laser must render visibly in hands");
+
+        g.pickups.clear();
+        g.hurt_player(1, g.player.x + 20.0, true); // during invuln!
+        assert_eq!(g.player.hp, 2);
+        assert_eq!(g.player.weapon, WeaponKind::Laser);
+        assert!(g.pickups.is_empty(), "Invulnerable hit must not drop equipped weapon");
+
+        // 4. Valid hit drops equipped Laser onto the ground, restores Pulse attack, and clears hand visual!
+        g.player.invuln = 0.0;
+        g.player.vx = 0.0;
+        g.player.vy = 0.0;
+        g.hurt_player(1, g.player.x + 20.0, true);
+        assert_eq!(g.player.hp, 1);
+        assert_eq!(g.player.weapon, WeaponKind::Pulse, "Default attack must be restored after drop");
+        assert!(!g.cycle_weapon(), "Dropped weapon must be removed from unlocked arsenal too");
+        assert_eq!(g.pickups.len(), 1);
+        assert_eq!(g.pickups[0].kind, PickupKind::Laser);
+
+        // Reset knockback slide to verify hand visual matches default unarmed appearance
+        g.player.vx = 0.0;
+        g.player.vy = 0.0;
+        g.player.on_ground = true;
+        g.player.invuln = 0.0; // disable blink for visual comparison
+        renderer.render(&g.render_snapshot(), &g.hud_state(), &gfx, None);
+        assert_eq!(g.player.weapon, WeaponKind::Pulse);
+        assert!(!g.player.rapid);
+
+        // 5. Move player to dropped Laser after 0.25s grace and recollect within 3s window
+        for _ in 0..16 {
+            g.player.invuln = 0.5;
+            g.tick(STEP);
+        }
+        assert_eq!(g.pickups.len(), 1, "Dropped weapon stays on ground for 3 seconds");
+        g.player.x = g.pickups[0].x;
+        g.player.y = g.pickups[0].y + g.pickups[0].h - g.player.h;
+        g.tick(STEP);
+        assert_eq!(g.player.weapon, WeaponKind::Laser, "Recollected item restores Laser");
+        assert!(g.pickups.is_empty(), "Collected drop removed without duplicating");
+
+        // 6. Fatal hit -> consumes exact 1 life (2 -> 1), respawns with HP restored cleanly to 3
+        g.player.hp = 1;
+        g.player.invuln = 0.0;
+        g.hurt_player(1, g.player.x + 20.0, true);
+        assert!(g.player.dead);
+        assert_eq!(g.lives, 1, "Health hitting 0 consumes exactly 1 life");
+        for _ in 0..90 {
+            g.tick(STEP); // wait out death animation -> respawn
+        }
+        assert!(!g.player.dead);
+        assert_eq!(g.player.hp, 3, "Respawning restores health cleanly to 3");
+        assert_eq!(g.lives, 1);
+        assert!(g.hud_state().vfx.life_lost_t > 0.0, "HUD shows clear life-lost feedback");
+
+        // 7. Second fatal death (lives 1 -> 0) -> triggers GameOver
+        g.player.hp = 1;
+        g.player.invuln = 0.0;
+        g.hurt_player(1, g.player.x + 20.0, true);
+        assert_eq!(g.lives, 0);
+        for _ in 0..90 {
+            g.tick(STEP);
+        }
+        assert_eq!(g.mode, Mode::GameOver);
     }
 }

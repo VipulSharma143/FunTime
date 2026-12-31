@@ -299,55 +299,66 @@ const CHUNKS: &[ChunkDef] = &[
     },
 ];
 
-/// Maps abstract encounter slots to genuinely distinct stage-appropriate creatures across the 5 biomes.
-fn pick_enemy_for_stage(slot: EncounterSlot, stage: i32, rng: &mut Mulberry32) -> EnemyKind {
+/// Maps abstract encounter slots to stage- & difficulty-appropriate creatures.
+fn pick_enemy_for_stage(
+    slot: EncounterSlot,
+    stage: i32,
+    complexity: f32,
+    rng: &mut Mulberry32,
+) -> EnemyKind {
     let r = rng.next_f32();
+    let skilled = complexity >= 0.52;
+    let beginner = complexity < 0.24;
     match slot {
         EncounterSlot::Pod => EnemyKind::Pod,
         EncounterSlot::FrontPatrol => match stage {
+            1 if beginner => EnemyKind::Trooper,
             1 => if r < 0.72 { EnemyKind::Trooper } else { EnemyKind::Crawler },
-            2 => if r < 0.50 { EnemyKind::Trooper } else { EnemyKind::Assassin },
-            3 => if r < 0.45 { EnemyKind::Trooper } else if r < 0.78 { EnemyKind::Pyro } else { EnemyKind::Crawler },
-            _ => if r < 0.35 { EnemyKind::Trooper } else if r < 0.70 { EnemyKind::Assassin } else { EnemyKind::Stalker },
+            2 => if r < 0.48 && !skilled { EnemyKind::Trooper } else if r < 0.75 { EnemyKind::Trooper } else { EnemyKind::Assassin },
+            3 => if r < 0.42 { EnemyKind::Trooper } else if r < 0.75 { EnemyKind::Pyro } else { EnemyKind::Crawler },
+            _ => if r < 0.32 && skilled { EnemyKind::Stalker } else if r < 0.68 { EnemyKind::Assassin } else { EnemyKind::Trooper },
         },
         EncounterSlot::FastRush => match stage {
-            1 => if r < 0.55 { EnemyKind::Crawler } else { EnemyKind::Skitter },
-            2 => if r < 0.52 { EnemyKind::Assassin } else { EnemyKind::Crawler },
-            3 => if r < 0.45 { EnemyKind::Crawler } else if r < 0.75 { EnemyKind::Skitter } else { EnemyKind::Assassin },
-            _ => if r < 0.38 { EnemyKind::Assassin } else if r < 0.72 { EnemyKind::Skitter } else { EnemyKind::Crawler },
+            1 if beginner => EnemyKind::Crawler,
+            1 => if r < 0.65 { EnemyKind::Crawler } else { EnemyKind::Skitter },
+            2 => if skilled || r < 0.55 { EnemyKind::Assassin } else { EnemyKind::Crawler },
+            3 => if r < 0.42 { EnemyKind::Crawler } else if r < 0.75 { EnemyKind::Skitter } else { EnemyKind::Assassin },
+            _ => if r < 0.42 { EnemyKind::Assassin } else if r < 0.74 { EnemyKind::Skitter } else { EnemyKind::Crawler },
         },
         EncounterSlot::HeavyRanged => match stage {
             1 => EnemyKind::Trooper,
-            2 => if r < 0.60 { EnemyKind::Trooper } else { EnemyKind::Sentry },
+            2 => if skilled || r > 0.55 { EnemyKind::Sentry } else { EnemyKind::Trooper },
             3 => if r < 0.55 { EnemyKind::Pyro } else { EnemyKind::SporeHulk },
-            _ => if r < 0.45 { EnemyKind::Pyro } else if r < 0.78 { EnemyKind::SporeHulk } else { EnemyKind::Sentry },
+            _ => if skilled && r < 0.40 { EnemyKind::SporeHulk } else if r < 0.76 { EnemyKind::Pyro } else { EnemyKind::Sentry },
         },
         EncounterSlot::Leaper => match stage {
-            1 => if r < 0.65 { EnemyKind::Crawler } else { EnemyKind::Skitter },
-            2 => if r < 0.65 { EnemyKind::Assassin } else { EnemyKind::Crawler },
-            3 => if r < 0.55 { EnemyKind::Stalker } else { EnemyKind::Assassin },
+            1 if beginner => EnemyKind::Crawler,
+            1 => if r < 0.70 { EnemyKind::Crawler } else { EnemyKind::Skitter },
+            2 => if skilled || r < 0.65 { EnemyKind::Assassin } else { EnemyKind::Crawler },
             _ => if r < 0.58 { EnemyKind::Stalker } else { EnemyKind::Assassin },
         },
         EncounterSlot::Turret => {
-            if stage <= 1 {
+            if stage <= 1 && beginner {
                 EnemyKind::Trooper
             } else {
                 EnemyKind::Sentry
             }
         }
         EncounterSlot::Aerial => match stage {
-            1 => EnemyKind::Drone,
-            2 => if r < 0.55 { EnemyKind::Drone } else { EnemyKind::PsyEye },
+            1 if beginner => EnemyKind::Drone,
+            1 => if skilled && r > 0.75 { EnemyKind::PsyEye } else { EnemyKind::Drone },
+            2 => if skilled || r > 0.55 { EnemyKind::PsyEye } else { EnemyKind::Drone },
             3 => if r < 0.50 { EnemyKind::Drone } else { EnemyKind::Vespoid },
-            _ => if r < 0.35 { EnemyKind::Vespoid } else if r < 0.70 { EnemyKind::PsyEye } else { EnemyKind::Drone },
+            _ => if r < 0.38 { EnemyKind::Vespoid } else if r < 0.72 { EnemyKind::PsyEye } else { EnemyKind::Drone },
         },
         EncounterSlot::MutantBrute => match stage {
             1 => EnemyKind::Crawler,
-            2 => if r < 0.50 { EnemyKind::Crawler } else { EnemyKind::SporeHulk },
+            2 => if skilled || r > 0.50 { EnemyKind::SporeHulk } else { EnemyKind::Crawler },
             _ => if r < 0.62 { EnemyKind::SporeHulk } else { EnemyKind::Stalker },
         },
         EncounterSlot::Psychic => match stage {
-            1 => EnemyKind::Drone,
+            1 if beginner => EnemyKind::Drone,
+            1 => if skilled { EnemyKind::PsyEye } else { EnemyKind::Drone },
             2 | 3 => EnemyKind::PsyEye,
             _ => if r < 0.65 { EnemyKind::PsyEye } else { EnemyKind::Vespoid },
         },
@@ -378,6 +389,10 @@ pub fn expected_stage_time(stage: i32) -> f32 {
 }
 
 pub fn generate_level(stage: i32, seed: u32) -> LevelData {
+    generate_level_with_complexity(stage, seed, 0.12)
+}
+
+pub fn generate_level_with_complexity(stage: i32, seed: u32, complexity: f32) -> LevelData {
     let mut rng = Mulberry32::new(seed.wrapping_add((stage as u32).wrapping_mul(7919)));
     let boss_stage = has_boss(stage);
     let base_target = if stage <= 1 {
@@ -534,11 +549,23 @@ pub fn generate_level(stage: i32, seed: u32) -> LevelData {
                 }
             }
         }
+        let mut last_combat_x = 0.0f32;
+        let mut chunk_combat = 0usize;
         for &(slot, col, row) in ch.ents {
-            let kind = pick_enemy_for_stage(slot, stage, &mut rng);
+            let kind = pick_enemy_for_stage(slot, stage, complexity, &mut rng);
+            let ex = (base + col) as f32 * TILE_F + TILE_F / 2.0;
+            // Level 1 beginner pacing: introduce enemies gradually and space out encounters
+            if stage == 1 && kind != EnemyKind::Pod {
+                let max_per_chunk = if ex < 960.0 { 1 } else { 2 };
+                if chunk_combat >= max_per_chunk || (last_combat_x > 0.0 && (ex - last_combat_x).abs() < 84.0) {
+                    continue;
+                }
+                chunk_combat += 1;
+                last_combat_x = ex;
+            }
             enemies.push(EnemySpawn {
                 kind,
-                x: (base + col) as f32 * TILE_F + TILE_F / 2.0,
+                x: ex,
                 y: row as f32 * TILE_F,
                 row,
             });

@@ -1,4 +1,5 @@
-use funtime_common::{CreatureCategory, DiscInfo};
+use funtime_common::{CreatureCategory, DiscInfo, DROPPED_ITEM_LIFE_SEC};
+pub use funtime_common::{MAX_HP, MAX_LIVES, START_HP, START_LIVES};
 
 pub const DISC: DiscInfo = DiscInfo {
     disc_number: 2,
@@ -16,7 +17,6 @@ pub const DISC: DiscInfo = DiscInfo {
 };
 
 pub const STAR_COUNT: usize = 64;
-pub const START_HP: i32 = 5;
 pub const PLAYER_START_OFFSET_Y: f32 = 34.0;
 pub const PLAYER_SPEED_X: f32 = 195.0;
 pub const PLAYER_SPEED_Y: f32 = 148.0;
@@ -27,7 +27,7 @@ pub const INITIAL_SHIELD_SEC: f32 = 2.0;
 pub const INITIAL_INVULN_SEC: f32 = 1.4;
 pub const WEAPON_UPGRADE_SEC: f32 = 11.0;
 pub const OVERDRIVE_SEC: f32 = 7.5;
-pub const PICKUP_LIFETIME_SEC: f32 = 3.0;
+pub const PICKUP_LIFETIME_SEC: f32 = DROPPED_ITEM_LIFE_SEC;
 pub const WAVE_CLEAR_BONUS: i32 = 600;
 pub const WAVE_CLEAR_DELAY_SEC: f32 = 1.35;
 
@@ -47,7 +47,7 @@ pub enum SpacePickupKind {
     TwinLaser,
     SpreadCannon,
     ShieldCell,
-    RepairKit,
+    ExtraLife,
     Overdrive,
 }
 
@@ -57,7 +57,7 @@ impl SpacePickupKind {
             SpacePickupKind::TwinLaser => "TWIN LASER",
             SpacePickupKind::SpreadCannon => "SPREAD",
             SpacePickupKind::ShieldCell => "SHIELD",
-            SpacePickupKind::RepairKit => "+1 HULL",
+            SpacePickupKind::ExtraLife => "1 UP",
             SpacePickupKind::Overdrive => "OVERDRIVE",
         }
     }
@@ -67,7 +67,7 @@ impl SpacePickupKind {
             SpacePickupKind::TwinLaser => 0xFF4DE2FF,
             SpacePickupKind::SpreadCannon => 0xFFFF9A3C,
             SpacePickupKind::ShieldCell => 0xFF7CFF9B,
-            SpacePickupKind::RepairKit => 0xFFFF5D6C,
+            SpacePickupKind::ExtraLife => 0xFF9BE564,
             SpacePickupKind::Overdrive => 0xFFFFE45C,
         }
     }
@@ -77,7 +77,7 @@ impl SpacePickupKind {
             SpacePickupKind::TwinLaser => "L",
             SpacePickupKind::SpreadCannon => "S",
             SpacePickupKind::ShieldCell => "shield",
-            SpacePickupKind::RepairKit => "plus",
+            SpacePickupKind::ExtraLife => "heart",
             SpacePickupKind::Overdrive => "R",
         }
     }

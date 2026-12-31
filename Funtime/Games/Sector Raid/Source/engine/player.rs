@@ -285,16 +285,14 @@ impl Game {
         }
     }
 
-    pub(super) fn hurt_player(&mut self, amount: i32, from_x: f32, by_enemy: bool) {
+    pub(super) fn hurt_player(&mut self, _amount: i32, from_x: f32, by_enemy: bool) {
         if self.player.dead || self.player.invuln > 0.0 || self.mode != Mode::Playing {
             return;
         }
-        let _ = by_enemy;
-        let shielded = self.player.shield;
         let cx = self.player.x + self.player.w / 2.0;
         let cy = self.player.y + self.player.h / 2.0;
-        if shielded {
-            // Shield absorbs the hit cleanly without stripping the player's equipped weapon!
+        if self.player.shield {
+            // Shield blocks damage cleanly without harming HP; drops only on actual HP damage or if active shield breaks.
             self.player.shield = false;
             self.player.invuln = 1.25;
             self.shake = self.shake.max(5.0);
@@ -304,12 +302,21 @@ impl Game {
             self.audio_events.push(AudioEvent::ShieldBlock);
             return;
         }
-        self.player.hp -= amount;
+
+        // Every valid hit removes exactly 1 health point (never modified by adaptive difficulty).
+        self.player.hp = (self.player.hp - 1).max(0);
         self.player.invuln = 1.6;
         self.difficulty.record_damage_taken(
-            amount.max(1) as u32,
-            (self.player.hp.max(0) as f32 / MAX_HP as f32).clamp(0.0, 1.0),
+            1,
+            (self.player.hp as f32 / MAX_HP as f32).clamp(0.0, 1.0),
         );
+        self.hud_vfx.update(0.0, self.player.hp, self.lives);
+
+        if by_enemy {
+            let knock_dir = if cx < from_x { -1.0 } else { 1.0 };
+            self.drop_equipped_power_ups(-knock_dir);
+        }
+
         self.player.vx = if cx < from_x { -1.0 } else { 1.0 } * 150.0;
         self.player.vy = -240.0;
         self.player.on_ground = false;
@@ -321,6 +328,46 @@ impl Game {
         if self.player.hp <= 0 {
             self.kill_player(false);
         }
+    }
+
+    fn drop_equipped_power_ups(&mut self, drop_dir: f32) {
+        let mut to_drop: [Option<PickupKind>; 2] = [None, None];
+        let mut count = 0usize;
+        match self.player.weapon {
+            WeaponKind::Spread => {
+                to_drop[count] = Some(PickupKind::Spread);
+                count += 1;
+            }
+            WeaponKind::Laser => {
+                to_drop[count] = Some(PickupKind::Laser);
+                count += 1;
+            }
+            WeaponKind::Pulse => {}
+        }
+        if self.player.rapid && count < 2 {
+            to_drop[count] = Some(PickupKind::Rapid);
+            count += 1;
+        }
+        if count == 0 {
+            return;
+        }
+
+        // Remove equipped weapon & active power-up immediately and restore default Pulse attack.
+        self.player.weapon = WeaponKind::Pulse;
+        self.player.unlocked_weapons = 1;
+        self.player.rapid = false;
+        self.player.weapon_fx_t = 0.0;
+
+        let cx = self.player.x + self.player.w * 0.5;
+        let cy = self.player.y + self.player.h * 0.5;
+        for (i, slot) in to_drop.into_iter().take(count).enumerate() {
+            if let Some(kind) = slot {
+                let offset_x = drop_dir * (18.0 + i as f32 * 14.0);
+                let vx = drop_dir * (52.0 + i as f32 * 24.0);
+                self.spawn_pickup_at(cx + offset_x, cy - 2.0, vx, -145.0, 0.22, kind);
+            }
+        }
+        self.add_floater(cx, self.player.y - 12.0, "WEAPON DROPPED!", 0xFFFF9A3C);
     }
 
     pub(super) fn kill_player(&mut self, pit: bool) {
@@ -340,6 +387,7 @@ impl Game {
             self.player.vx = 0.0;
         }
         self.lives = (self.lives - 1).max(0);
+        self.hud_vfx.update(0.0, 0, self.lives);
         self.difficulty.record_player_death();
         self.shake = self.shake.max(10.0);
         self.flash = self.flash.max(0.4);
@@ -376,6 +424,7 @@ impl Game {
             (self.level.spawn.x, self.level.spawn.y)
         };
         let mut fresh = Self::make_player(sx, sy);
+        fresh.hp = START_HP;
         fresh.invuln = 2.4;
         fresh.weapon = self.player.weapon;
         fresh.unlocked_weapons = self.player.unlocked_weapons;
@@ -385,6 +434,7 @@ impl Game {
         fresh.spawn_x = self.player.spawn_x;
         fresh.spawn_y = self.player.spawn_y;
         self.player = fresh;
+        self.hud_vfx.update(0.0, START_HP, self.lives);
         self.bullets.retain(|b| b.friendly);
         self.enemies.retain(|e| !e.hunter);
         self.spawn_t = SPAWN_FIRST_DELAY * self.difficulty.profile().spawn_interval_mul;

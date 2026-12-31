@@ -20,7 +20,7 @@ Funtime One-Command Installer & Launcher
 
 Usage:
   curl -fsSL https://raw.githubusercontent.com/VipulSharma143/FunTime/main/scripts/install.sh | bash
-  curl ... | bash -s -- [--no-launch] [--force] [--version v0.0.8]
+  curl ... | bash -s -- [--no-launch] [--force] [--version v0.0.9]
 EOF
       exit 0
       ;;

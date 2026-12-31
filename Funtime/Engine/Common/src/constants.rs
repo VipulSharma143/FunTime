@@ -3,7 +3,11 @@ use serde::{Deserialize, Serialize};
 pub use funtime_utilities::{VIEW_H, VIEW_H_F, VIEW_W, VIEW_W_F};
 
 pub const STEP: f32 = 1.0 / 60.0;
-pub const MAX_HP: i32 = 5;
+pub const START_HP: i32 = 3;
+pub const MAX_HP: i32 = 3;
+pub const START_LIVES: i32 = 2;
+pub const MAX_LIVES: i32 = 4;
+pub const DROPPED_ITEM_LIFE_SEC: f32 = 3.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WeaponKind {

@@ -118,6 +118,7 @@ pub struct SpacePickup {
     pub t: f32,
     pub life: f32,
     pub max_life: f32,
+    pub pickup_grace: f32,
     pub collected: bool,
 }
 

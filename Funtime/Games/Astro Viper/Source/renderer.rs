@@ -2,7 +2,7 @@ use crate::assets::sprites::SpaceSpriteId;
 use crate::assets::*;
 use crate::config::*;
 use crate::types::*;
-use funtime_common::{icon_glyph, HitButton, Mode, UiAction};
+use funtime_common::{icon_glyph, HitButton, Mode, UiAction, VIPER_SHIP_ICON};
 use funtime_utilities::{FrameBuffer, VIEW_H, VIEW_H_F, VIEW_W};
 
 use super::game::AstroViperCartridge;
@@ -288,17 +288,19 @@ impl AstroViperCartridge {
                 }
                 fb.blit_sprite(spr, px, py, false, self.weapon_fx_t > 0.30, 0, 1.0);
 
-                // Equipped wing/nose weapon pod attachment with recoil animation & muzzle flash
-                let recoil = if self.muzzle_t > 0.0 { (self.muzzle_t * 16.0).round() as i32 } else { 0 };
-                let mount_id = match self.weapon {
-                    SpaceWeapon::Pulse => SpaceSpriteId::MountPulse,
-                    SpaceWeapon::Twin => SpaceSpriteId::MountTwin,
-                    SpaceWeapon::Spread => SpaceSpriteId::MountSpread,
-                };
-                let mount = self.sprites.get(mount_id);
-                let mx = self.px.round() as i32 - mount.w as i32 / 2 + sx_off;
-                let my = self.py.round() as i32 - 8 + recoil + sy_off;
-                fb.blit_sprite(mount, mx, my, false, self.weapon_fx_t > 0.30, 0, 1.0);
+                let has_equipped_pod = self.weapon != SpaceWeapon::Pulse || self.overdrive_t > 0.0;
+                if has_equipped_pod {
+                    let recoil = if self.muzzle_t > 0.0 { (self.muzzle_t * 16.0).round() as i32 } else { 0 };
+                    let mount_id = match self.weapon {
+                        SpaceWeapon::Pulse => SpaceSpriteId::MountPulse,
+                        SpaceWeapon::Twin => SpaceSpriteId::MountTwin,
+                        SpaceWeapon::Spread => SpaceSpriteId::MountSpread,
+                    };
+                    let mount = self.sprites.get(mount_id);
+                    let mx = self.px.round() as i32 - mount.w as i32 / 2 + sx_off;
+                    let my = self.py.round() as i32 - 8 + recoil + sy_off;
+                    fb.blit_sprite(mount, mx, my, false, self.weapon_fx_t > 0.30, 0, 1.0);
+                }
 
                 if self.weapon_fx_t > 0.0 {
                     let norm = (self.weapon_fx_t / 0.45).clamp(0.0, 1.0);
@@ -374,15 +376,13 @@ impl AstroViperCartridge {
             fb.draw_text_centered_outlined(&fl.text, fl.x.round() as i32, fl.y.round() as i32 - dy, 1, fl.color, 0xFF06040E);
         }
 
-        // HUD Bar
+        // HUD Bar: Score, Hi, Wave, 3 Animated Hearts, Separate Lives Badge (2..4), Clickable Weapon Tag
         fb.fill_rect_alpha(0, 0, VIEW_W as i32, 22, HUD_BAR_BG, 0.84);
         fb.draw_text(&format!("SCORE {:06}", self.score), 8, 7, 1, 0xFFFFFFFF);
-        fb.draw_text(&format!("HI {:06}", self.hi), 94, 7, 1, 0xFFFDE047);
-        fb.draw_text(&format!("WAVE {:02}", self.wave), 174, 7, 1, 0xFF67E8F9);
-        for i in 0..START_HP {
-            let col = if i < self.hp { BOLT_ENEMY } else { 0xFF334155 };
-            fb.draw_bitmap_icon(icon_glyph("heart"), 234 + i * 10, 7, 1, col);
-        }
+        fb.draw_text(&format!("HI {:06}", self.hi), 90, 7, 1, 0xFFFDE047);
+        fb.draw_text(&format!("W{:02}", self.wave), 166, 7, 1, 0xFF67E8F9);
+        self.hud_vfx.draw_hearts(fb, 192, 7, 10, self.hp, BOLT_ENEMY, 0xFF334155);
+        self.hud_vfx.draw_lives_badge(fb, 226, 7, VIPER_SHIP_ICON, 0xFF4DE2FF, self.lives, true);
 
         // Active Weapon / Overdrive tag (clickable to switch among unlocked weapons)
         let w_label = match self.weapon {

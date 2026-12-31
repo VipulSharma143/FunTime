@@ -2,6 +2,20 @@
 
 All notable player-facing updates to **Funtime** are documented in this file.
 
+## [0.0.9] - 2026-12-31
+### Added
+- **Adaptive Difficulty Engine Improvements & Player Performance Tracking**: Upgraded the shared engine difficulty system with `PerformanceMetrics` tracking deaths, damage taken and dealt, enemies defeated, evasion rating, struggle ratio, and combat score to automatically adjust difficulty smoothly with cooldowns.
+- **Separate 2-to-4 Lives System & HUD Enhancements**: Implemented dedicated lives tracking (`2` starting lives, up to `4` max with extra-life pickups and score milestones) alongside shared `HudVfx` rendering `3` animated hearts, smooth health-loss drain feedback, and a separate lives badge with `-1 LIFE` callouts across Sector Raid and Astro Viper.
+
+### Changed
+- **Fixed 3-Point Health System**: Standardized starting and maximum health to `3` in both games with exactly `1` HP removed per valid unshielded hit, restoring to `3` HP on respawn when consuming a life, and triggering Game Over at `0` lives; disabled health regeneration, health upgrades, and health pickups.
+- **Improved Enemy AI, Spawning & Beginner Experience**: Connected adaptive difficulty outputs (`lead_target`, `volley_count`, `effective_speed`, `encounter_complexity`, simultaneous-attacker and flank limits) into enemy behaviors, and lowered Stage 1 / Wave 1 initial enemy density and spawn cadence for a fairer beginner experience.
+- **Weapon Visual Synchronisation**: Synchronised equipped weapon state, held weapon / wing-pod visuals, attack patterns, and default `Pulse` unarmed state so weapon drops immediately remove held weapon visuals until recollected.
+
+### Fixed
+- **Hit-Triggered Weapon & Power-Up Dropping (3-Second Window)**: Receiving a valid unshielded hit now drops the active weapon or power-up cleanly onto the battlefield for `3.0` seconds for single-collection recovery before expiring, while shielded, invulnerable, or unarmed hits never trigger spurious drops.
+- **Performance Improvements & Bug Fixes**: Removed obsolete `LostPowerUp` and health-pickup code paths in favor of pooled field pickups, capped extra-life gains at `4`, and aligned showcase defaults.
+
 ## [0.0.8] - 2026-12-31
 ### Added
 - **Shared Adaptive Difficulty Engine (`Funtime/Engine`):** Introduced a reusable performance-aware difficulty manager with 6 smooth internal tiers (**Beginner**, **Easy**, **Normal**, **Challenging**, **Hard**, **Expert**) shared across both **Sector Raid** and **Astro Viper**.

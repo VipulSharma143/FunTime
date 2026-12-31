@@ -1,5 +1,6 @@
 use funtime_utilities::FrameBuffer;
 
+use crate::constants::{MAX_HP, MAX_LIVES, START_HP, START_LIVES};
 use crate::controls::{TouchElement, TouchLayout, TouchVisualState};
 use crate::types::Preset;
 
@@ -66,6 +67,146 @@ impl HitButton {
 }
 
 pub const HERO_FACE_ICON: &[&str] = &[".kkkk.", "krrrrk", "kssssk", "kspspk", "kssssk", "kwwwwk"];
+pub const VIPER_SHIP_ICON: &[&str] = &["..##..", "..##..", ".####.", "######", "#.##.#"];
+
+/// Shared HUD animation tracker for smooth health loss and life-loss feedback across both games.
+#[derive(Debug, Clone, Copy)]
+pub struct HudVfx {
+    pub visual_hp: f32,
+    pub hp_loss_t: f32,
+    pub life_lost_t: f32,
+    last_hp: i32,
+    last_lives: i32,
+}
+
+impl Default for HudVfx {
+    fn default() -> Self {
+        Self::new(START_HP, START_LIVES)
+    }
+}
+
+impl HudVfx {
+    pub fn new(hp: i32, lives: i32) -> Self {
+        let clamped_hp = hp.clamp(0, MAX_HP);
+        Self {
+            visual_hp: clamped_hp as f32,
+            hp_loss_t: 0.0,
+            life_lost_t: 0.0,
+            last_hp: clamped_hp,
+            last_lives: lives.clamp(0, MAX_LIVES),
+        }
+    }
+
+    pub fn reset(&mut self, hp: i32, lives: i32) {
+        *self = Self::new(hp, lives);
+    }
+
+    pub fn update(&mut self, dt: f32, hp: i32, lives: i32) {
+        let clamped_hp = hp.clamp(0, MAX_HP);
+        let clamped_lives = lives.clamp(0, MAX_LIVES);
+        if clamped_lives < self.last_lives {
+            self.life_lost_t = 1.6;
+            self.hp_loss_t = 0.0;
+            self.visual_hp = clamped_hp as f32;
+        } else if clamped_hp < self.last_hp {
+            self.hp_loss_t = 0.45;
+        }
+        self.last_hp = clamped_hp;
+        self.last_lives = clamped_lives;
+
+        let target = clamped_hp as f32;
+        if self.visual_hp > target {
+            self.visual_hp = (self.visual_hp - dt * 2.5).max(target);
+        } else {
+            self.visual_hp = target;
+        }
+        self.hp_loss_t = (self.hp_loss_t - dt).max(0.0);
+        self.life_lost_t = (self.life_lost_t - dt).max(0.0);
+    }
+
+    /// Renders exactly `MAX_HP` (`3`) health hearts with smooth drain animation on damage.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_hearts(
+        &self,
+        fb: &mut FrameBuffer,
+        x: i32,
+        y: i32,
+        spacing: i32,
+        hp: i32,
+        full_col: u32,
+        empty_col: u32,
+    ) {
+        let clamped = hp.clamp(0, MAX_HP);
+        let glyph = icon_glyph("heart");
+        let shake_y = if self.hp_loss_t > 0.0 && ((self.hp_loss_t * 36.0) as i32 & 1 == 0) {
+            -1
+        } else {
+            0
+        };
+        for i in 0..MAX_HP {
+            let hx = x + i * spacing;
+            let hy = y + if i == clamped && self.hp_loss_t > 0.0 { shake_y } else { 0 };
+            if i < clamped {
+                fb.draw_bitmap_icon(glyph, hx, hy, 1, full_col);
+            } else if (i as f32) < self.visual_hp {
+                fb.draw_bitmap_icon(glyph, hx, hy, 1, empty_col);
+                let frac = (self.visual_hp - i as f32).clamp(0.0, 1.0);
+                let rows = ((glyph.len() as f32) * frac).ceil() as usize;
+                let drain_col = if ((self.hp_loss_t * 24.0) as i32 & 1) == 0 {
+                    0xFFFFFFFF
+                } else {
+                    0xFFFFE45C
+                };
+                for (ry, row) in glyph.iter().enumerate().take(rows.min(glyph.len())) {
+                    for (rx, ch) in row.chars().enumerate() {
+                        if ch != '.' {
+                            fb.fill_rect(hx + rx as i32, hy + ry as i32, 1, 1, drain_col);
+                        }
+                    }
+                }
+            } else {
+                fb.draw_bitmap_icon(glyph, hx, hy, 1, empty_col);
+            }
+        }
+    }
+
+    /// Renders crisp lives counter badge separately from hearts, pulsing clearly on life loss.
+    pub fn draw_lives_badge(
+        &self,
+        fb: &mut FrameBuffer,
+        x: i32,
+        y: i32,
+        icon: &[&str],
+        icon_col: u32,
+        lives: i32,
+        warn_below: bool,
+    ) {
+        let clamped_lives = lives.clamp(0, MAX_LIVES);
+        let lost_flash = self.life_lost_t > 0.0 && ((self.life_lost_t * 14.0) as i32 & 1 == 0);
+        if self.life_lost_t > 0.0 {
+            let alpha = (self.life_lost_t / 1.6).clamp(0.0, 0.85);
+            fb.fill_rect_alpha(
+                x - 3,
+                y - 2,
+                32,
+                11,
+                if lost_flash { 0xFFFF3B5C } else { 0xFFFF9A3C },
+                alpha * 0.55,
+            );
+            let msg_y = if warn_below { y + 12 } else { y - 10 };
+            fb.draw_text_outlined("-1 LIFE", x - 4, msg_y, 1, 0xFFFF5D6C, 0xFF06040E);
+        }
+        fb.draw_bitmap_icon(icon, x, y, 1, if lost_flash { 0xFFFFFFFF } else { icon_col });
+        fb.draw_text_outlined(
+            &format!("×{}", clamped_lives),
+            x + 10,
+            y,
+            1,
+            if lost_flash { 0xFFFFE45C } else { 0xFFFFFFFF },
+            0xFF06040E,
+        );
+    }
+}
 
 pub fn icon_glyph(name: &str) -> &'static [&'static str] {
     match name {

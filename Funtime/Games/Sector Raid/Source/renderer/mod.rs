@@ -162,7 +162,6 @@ impl SoftwareRenderer {
         }
         world::draw_player(&mut self.fb, &self.sprites, &mut self.fx, s, world_ox, world_oy);
         self.fx.draw(&mut self.fb, world_ox, world_oy);
-        world::draw_lost(&mut self.fb, s, world_ox, world_oy);
 
         // 4. Emissive portal, lamp glows, bullets, simulation particles
         if let Some(portal) = s.portal {

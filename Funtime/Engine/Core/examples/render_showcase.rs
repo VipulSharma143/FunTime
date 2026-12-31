@@ -365,7 +365,7 @@ fn generate_pixel_raid_gif(out_dir: &Path, q: &GifQuantizer) {
             g.press_jump();
         }
         g.input = inp;
-        g.player.hp = 5;
+        g.player.hp = 3;
         g.player.dead = false;
         g.tick(STEP);
 

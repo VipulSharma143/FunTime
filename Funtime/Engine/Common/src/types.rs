@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::constants::WeaponKind;
 use crate::controls::GameControls;
+use crate::ui::HudVfx;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
@@ -33,6 +34,7 @@ pub struct HudState {
     pub hp: i32,
     pub max_hp: i32,
     pub lives: i32,
+    pub vfx: HudVfx,
     pub weapon: WeaponKind,
     pub rapid: bool,
     pub shield: bool,

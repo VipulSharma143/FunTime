@@ -663,30 +663,6 @@ pub fn draw_shadow(fb: &mut FrameBuffer, bx: f32, by: f32, bw: f32, bh: f32, dea
     }
 }
 
-pub fn draw_lost(fb: &mut FrameBuffer, s: &RenderSnapshot<'_>, ox: i32, oy: i32) {
-    for l in s.lost {
-        let rate = if l.life < 0.5 { 30.0 } else { 16.0 };
-        if (l.life * rate).floor() as i32 % 2 == 0 {
-            continue;
-        }
-        let fake = Pickup {
-            x: l.x,
-            y: l.y,
-            w: 12.0,
-            h: 12.0,
-            vx: 0.0,
-            vy: 0.0,
-            kind: l.kind,
-            t: 0.0,
-            on_ground: false,
-            life: 1.0,
-            max_life: 1.0,
-            collected: false,
-        };
-        draw_pickup(fb, &fake, s.time, ox, oy);
-    }
-}
-
 #[inline]
 fn enemy_sprite_id(e: &Enemy) -> SpriteId {
     match e.kind {
@@ -1081,76 +1057,80 @@ pub fn draw_player(fb: &mut FrameBuffer, sprites: &SpriteBank, fx: &mut SceneFxS
     }
     fb.blit_sprite(spr, px, py, flip, false, squash, 1.0);
 
-    // Held Weapon Sprite & Animations (synchronized with equipped WeaponKind, Rapid state, 8-way aim, and recoil)
-    let orient = if p.aim_y < 0 && p.aim_x == 0 {
-        WeaponOrient::Up
-    } else if p.aim_y < 0 {
-        WeaponOrient::DiagUp
-    } else if p.aim_y > 0 && p.aim_x == 0 {
-        WeaponOrient::Down
-    } else if p.aim_y > 0 {
-        WeaponOrient::DiagDown
-    } else {
-        WeaponOrient::Horiz
-    };
     let ax = p.aim_x as f32;
     let ay = p.aim_y as f32;
     let alen = (ax * ax + ay * ay).sqrt().max(1.0);
     let dx = ax / alen;
     let dy = ay / alen;
+    let has_equipped_weapon = p.weapon != WeaponKind::Pulse || p.rapid;
 
-    let bob = if !p.on_ground {
-        -1
-    } else if p.vx.abs() > 8.0 {
-        if ((p.anim_t * 13.0) as usize) & 1 == 1 { 1 } else { 0 }
-    } else if (s.time * 1.8).floor() as i32 % 2 == 1 {
-        1
-    } else {
-        0
-    };
-    let recoil = if p.muzzle > 0.0 {
-        (p.muzzle * 20.0).clamp(0.0, 2.0)
-    } else {
-        0.0
-    };
-    let rec_x = (-dx * recoil).round() as i32;
-    let rec_y = (-dy * recoil).round() as i32;
+    // Only display external weapon / mod in player's hands when a special weapon or Rapid power-up is equipped.
+    // Default Pulse (bare hands) disappears weapon from hands when dropped on hit.
+    if has_equipped_weapon {
+        let orient = if p.aim_y < 0 && p.aim_x == 0 {
+            WeaponOrient::Up
+        } else if p.aim_y < 0 {
+            WeaponOrient::DiagUp
+        } else if p.aim_y > 0 && p.aim_x == 0 {
+            WeaponOrient::Down
+        } else if p.aim_y > 0 {
+            WeaponOrient::DiagDown
+        } else {
+            WeaponOrient::Horiz
+        };
 
-    let ws = sprites.get_weapon(p.weapon, orient);
-    let base_wx = match orient {
-        WeaponOrient::Horiz | WeaponOrient::DiagUp | WeaponOrient::DiagDown => {
-            if p.facing > 0 { px + 5 } else { px + 7 - ws.w as i32 }
+        let bob = if !p.on_ground {
+            -1
+        } else if p.vx.abs() > 8.0 {
+            if ((p.anim_t * 13.0) as usize) & 1 == 1 { 1 } else { 0 }
+        } else if (s.time * 1.8).floor() as i32 % 2 == 1 {
+            1
+        } else {
+            0
+        };
+        let recoil = if p.muzzle > 0.0 {
+            (p.muzzle * 20.0).clamp(0.0, 2.0)
+        } else {
+            0.0
+        };
+        let rec_x = (-dx * recoil).round() as i32;
+        let rec_y = (-dy * recoil).round() as i32;
+
+        let ws = sprites.get_weapon(p.weapon, orient);
+        let base_wx = match orient {
+            WeaponOrient::Horiz | WeaponOrient::DiagUp | WeaponOrient::DiagDown => {
+                if p.facing > 0 { px + 5 } else { px + 7 - ws.w as i32 }
+            }
+            WeaponOrient::Up | WeaponOrient::Down => px + 4 + if p.facing > 0 { 1 } else { -1 },
+        };
+        let base_wy = match orient {
+            WeaponOrient::Horiz | WeaponOrient::DiagDown => py + 7 + bob,
+            WeaponOrient::Up | WeaponOrient::DiagUp => py + 9 - ws.h as i32 + bob,
+            WeaponOrient::Down => py + 8 + bob,
+        };
+        let wx = base_wx + rec_x;
+        let wy = base_wy + rec_y + (squash / 2);
+        let wflip = p.facing < 0 && !matches!(orient, WeaponOrient::Up | WeaponOrient::Down);
+        fb.blit_sprite(ws, wx, wy, wflip, p.weapon_fx_t > 0.30, 0, 1.0);
+
+        // Rapid-Fire Overclock accelerator visual directly on equipped weapon receiver
+        if p.rapid {
+            let pulse = 0.55 + 0.4 * (s.time * 14.0).sin().abs();
+            let ox_mod = wx + ws.w as i32 / 2 - 1;
+            let oy_mod = wy + ws.h as i32 / 2 - 1;
+            fb.fill_rect_alpha(ox_mod, oy_mod, 2, 2, 0xFFFF8AD8, pulse);
+            fb.fill_rect_alpha(ox_mod + p.facing, oy_mod - 1, 1, 1, 0xFFFFFFFF, pulse * 0.8);
         }
-        WeaponOrient::Up | WeaponOrient::Down => px + 4 + if p.facing > 0 { 1 } else { -1 },
-    };
-    let base_wy = match orient {
-        WeaponOrient::Horiz | WeaponOrient::DiagDown => py + 7 + bob,
-        WeaponOrient::Up | WeaponOrient::DiagUp => py + 9 - ws.h as i32 + bob,
-        WeaponOrient::Down => py + 8 + bob,
-    };
-    let wx = base_wx + rec_x;
-    let wy = base_wy + rec_y + (squash / 2);
-    let wflip = p.facing < 0 && !matches!(orient, WeaponOrient::Up | WeaponOrient::Down);
-    fb.blit_sprite(ws, wx, wy, wflip, p.weapon_fx_t > 0.30, 0, 1.0);
 
-    // Rapid-Fire Overclock accelerator visual directly on equipped weapon receiver
-    if p.rapid {
-        let pulse = 0.55 + 0.4 * (s.time * 14.0).sin().abs();
-        let ox_mod = wx + ws.w as i32 / 2 - 1;
-        let oy_mod = wy + ws.h as i32 / 2 - 1;
-        fb.fill_rect_alpha(ox_mod, oy_mod, 2, 2, 0xFFFF8AD8, pulse);
-        fb.fill_rect_alpha(ox_mod + p.facing, oy_mod - 1, 1, 1, 0xFFFFFFFF, pulse * 0.8);
-    }
-
-    // Equip / Weapon Switch pickup shimmer effect
-    if p.weapon_fx_t > 0.0 {
-        let t_norm = (p.weapon_fx_t / 0.45).clamp(0.0, 1.0);
-        let col = p.weapon.info().color;
-        let cx_fx = px + p.w as i32 / 2;
-        let cy_fx = py + p.h as i32 / 2;
-        let r_fx = ((1.0 - t_norm) * 14.0 + 4.0).round() as i32;
-        fb.draw_circle_ring_alpha(cx_fx, cy_fx, r_fx, 10, col, t_norm * 0.85);
-        fb.fill_diamond_alpha(wx + ws.w as i32 / 2, wy + ws.h as i32 / 2, 4, 0xFFFFFFFF, t_norm * 0.75);
+        if p.weapon_fx_t > 0.0 {
+            let t_norm = (p.weapon_fx_t / 0.45).clamp(0.0, 1.0);
+            let col = p.weapon.info().color;
+            let cx_fx = px + p.w as i32 / 2;
+            let cy_fx = py + p.h as i32 / 2;
+            let r_fx = ((1.0 - t_norm) * 14.0 + 4.0).round() as i32;
+            fb.draw_circle_ring_alpha(cx_fx, cy_fx, r_fx, 10, col, t_norm * 0.85);
+            fb.fill_diamond_alpha(wx + ws.w as i32 / 2, wy + ws.h as i32 / 2, 4, 0xFFFFFFFF, t_norm * 0.75);
+        }
     }
 
     let barrel_cx = p.x + p.w * 0.5 + ox as f32;
@@ -1161,7 +1141,7 @@ pub fn draw_player(fb: &mut FrameBuffer, sprites: &SpriteBank, fx: &mut SceneFxS
         WeaponKind::Laser => 13.5,
     };
 
-    if p.aim_y != 0 {
+    if p.aim_y != 0 && has_equipped_weapon {
         let tip_x = (barrel_cx + dx * (reach + 3.5)).round() as i32;
         let tip_y = (barrel_cy + dy * (reach + 3.5)).round() as i32;
         fb.fill_rect_alpha(tip_x - 1, tip_y - 1, 2, 2, p.weapon.info().color, 0.72);

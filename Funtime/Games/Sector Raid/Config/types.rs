@@ -1,7 +1,7 @@
 use crate::constants::{BossKind, EnemyKind, PickupKind, WeaponKind};
 pub use funtime_common::{
     AdaptiveDifficulty, AudioEvent, DifficultyProfile, DifficultyTier, GfxSettings, HudState,
-    InputState, Mode, Preset, StageSummary, TimeMode, WeatherMode,
+    HudVfx, InputState, Mode, Preset, StageSummary, TimeMode, WeatherMode,
 };
 
 #[derive(Debug, Clone)]
@@ -196,17 +196,8 @@ pub struct Pickup {
     pub on_ground: bool,
     pub life: f32,
     pub max_life: f32,
+    pub pickup_grace: f32,
     pub collected: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct LostPowerUp {
-    pub x: f32,
-    pub y: f32,
-    pub vx: f32,
-    pub vy: f32,
-    pub kind: PickupKind,
-    pub life: f32,
 }
 
 #[derive(Debug, Clone)]

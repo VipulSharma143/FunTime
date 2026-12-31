@@ -9,6 +9,8 @@ use super::game::AstroViperCartridge;
 pub(super) struct EnemyUpdateContext {
     pub px: f32,
     pub py: f32,
+    pub pvx: f32,
+    pub pvy: f32,
     pub wave: i32,
     pub prof: DifficultyProfile,
     pub threatened_pts: [Option<(f32, f32)>; 4],
@@ -70,7 +72,13 @@ pub(super) fn spawn_wave_entities(
     // Tailored enemy rosters per wave! Wave 1 starts genuinely approachable and scales gently.
     let squad: Vec<(SpaceEnemyKind, f32, f32)> = match wave {
         1 => {
-            let scout_count = if prof.tier <= DifficultyTier::Easy { 5 } else { 6 };
+            let scout_count = if prof.tier == DifficultyTier::Beginner {
+                4
+            } else if prof.tier == DifficultyTier::Easy {
+                5
+            } else {
+                6
+            };
             let mite_count = if prof.tier == DifficultyTier::Beginner {
                 1
             } else if prof.tier == DifficultyTier::Easy {
@@ -79,7 +87,7 @@ pub(super) fn spawn_wave_entities(
                 3
             };
             let mut v = Vec::new();
-            let spacing = (320.0 / (scout_count as f32 - 1.0).max(1.0)).min(64.0);
+            let spacing = (320.0 / (scout_count as f32 - 1.0).max(1.0)).min(72.0);
             for c in 0..scout_count {
                 v.push((SpaceEnemyKind::XenoScout, 80.0 + c as f32 * spacing, 44.0 + (c % 2) as f32 * 16.0));
             }
@@ -89,16 +97,22 @@ pub(super) fn spawn_wave_entities(
             v
         }
         2 => {
-            // Asteroid Belt: StarLeech chargers + BlightPod spawners + XenoScouts
+            // Asteroid Belt: StarLeech chargers + BlightPod spawners + XenoScouts (or Corsair escorts at high complexity)
             let mut v = Vec::new();
-            for c in 0..4 {
+            let leech_n = if prof.encounter_complexity >= 0.52 { 4 } else { 3 };
+            for c in 0..leech_n {
                 v.push((SpaceEnemyKind::StarLeech, 86.0 + c as f32 * 102.0, 52.0));
             }
             for c in 0..3 {
                 v.push((SpaceEnemyKind::BlightPod, 120.0 + c as f32 * 120.0, 40.0));
             }
             for c in 0..5 {
-                v.push((SpaceEnemyKind::XenoScout, 80.0 + c as f32 * 78.0, 84.0));
+                let kind = if prof.encounter_complexity >= 0.65 && c % 2 == 1 {
+                    SpaceEnemyKind::CorsairAce
+                } else {
+                    SpaceEnemyKind::XenoScout
+                };
+                v.push((kind, 80.0 + c as f32 * 78.0, 84.0));
             }
             v
         }
@@ -276,6 +290,8 @@ impl AstroViperCartridge {
         let ctx = EnemyUpdateContext {
             px: self.px,
             py: self.py,
+            pvx: self.pvx,
+            pvy: self.pvy,
             wave: self.wave,
             prof,
             threatened_pts: threats,
@@ -324,10 +340,12 @@ impl AstroViperCartridge {
                     e.anim_state = SpaceAnimState::Move;
                     if e.fire_cd <= 0.0 {
                         e.fire_cd = (2.2 - ctx.wave as f32 * 0.1).max(0.95) + self.rng.f32() * 1.2;
+                        let vy = 148.0 + ctx.wave as f32 * 6.0;
+                        let (tx, _) = ctx.prof.lead_target(e.x, e.y + 7.0, ctx.px, ctx.py, ctx.pvx, ctx.pvy, vy);
                         spawned_bolts.push(SpaceBolt {
                             x: e.x, y: e.y + 7.0,
-                            vx: ((ctx.px - e.x) * 0.22).clamp(-40.0, 40.0),
-                            vy: 148.0 + ctx.wave as f32 * 6.0,
+                            vx: ((tx - e.x) * 0.28).clamp(-55.0, 55.0),
+                            vy,
                             w: 3.0, h: 7.0, friendly: false, pierce: false,
                             kind: BoltKind::EnemyDart, color: BOLT_ENEMY, life: 3.2, t: 0.0, grazed: false,
                         });
@@ -359,7 +377,13 @@ impl AstroViperCartridge {
                             e.fire_cd = (2.6 - ctx.wave as f32 * 0.08).max(1.3) + self.rng.f32() * 0.8;
                             e.anim_state = SpaceAnimState::Attack;
                             e.state_t = 0.0;
-                            for vx in [-46.0f32, 0.0, 46.0] {
+                            let fan = ctx.prof.volley_count(3, 1, 3);
+                            let vxs: &[f32] = match fan {
+                                1 => &[0.0],
+                                2 => &[-30.0, 30.0],
+                                _ => &[-46.0, 0.0, 46.0],
+                            };
+                            for &vx in vxs {
                                 spawned_bolts.push(SpaceBolt {
                                     x: e.x, y: e.y + 8.0, vx, vy: 138.0,
                                     w: 4.0, h: 6.0, friendly: false, pierce: false,
@@ -379,8 +403,9 @@ impl AstroViperCartridge {
                     if e.fire_cd <= 0.0 {
                         e.fire_cd = 2.8 + self.rng.f32() * 0.9;
                         e.anim_state = SpaceAnimState::Attack;
-                        for i in 0..6 {
-                            let a = e.t + i as f32 * (std::f32::consts::TAU / 6.0);
+                        let spokes = ctx.prof.volley_count(6, 4, 8);
+                        for i in 0..spokes {
+                            let a = e.t + i as f32 * (std::f32::consts::TAU / spokes as f32);
                             spawned_bolts.push(SpaceBolt {
                                 x: e.x, y: e.y,
                                 vx: a.cos() * 92.0, vy: a.sin() * 92.0,
@@ -449,8 +474,9 @@ impl AstroViperCartridge {
                             e.anim_state = SpaceAnimState::Attack;
                             e.state_t = 0.0;
                             e.fire_cd = 2.4 + self.rng.f32() * 0.8;
-                            let dx = ctx.px - e.x;
-                            let dy = ctx.py - e.y;
+                            let (tx, ty) = ctx.prof.lead_target(e.x, e.y, ctx.px, ctx.py, ctx.pvx, ctx.pvy, 210.0);
+                            let dx = tx - e.x;
+                            let dy = ty - e.y;
                             let len = dx.hypot(dy).max(1.0);
                             spawned_bolts.push(SpaceBolt {
                                 x: e.x, y: e.y + 6.0,
@@ -484,7 +510,8 @@ impl AstroViperCartridge {
                     }
                     if e.fire_cd <= 0.0 {
                         e.fire_cd = 2.6 + self.rng.f32() * 1.0;
-                        for vx in [-36.0f32, 36.0] {
+                        let spread: &[f32] = if ctx.prof.volley_count(2, 1, 2) <= 1 { &[0.0] } else { &[-36.0, 36.0] };
+                        for &vx in spread {
                             spawned_bolts.push(SpaceBolt {
                                 x: e.x, y: e.y + 8.0, vx, vy: 118.0,
                                 w: 4.0, h: 4.0, friendly: false, pierce: false,
@@ -499,8 +526,8 @@ impl AstroViperCartridge {
                     // Tiny hyper-fast mutant zig-zagging aggressively downward
                     e.anim_state = SpaceAnimState::Move;
                     let target_vx = (ctx.px - e.x).clamp(-95.0, 95.0) + (e.t * 7.5).sin() * 75.0;
-                    e.x = (e.x + target_vx * dt).clamp(14.0, VIEW_W_F - 14.0);
-                    e.y += (32.0 + ctx.wave as f32 * 2.5) * dt;
+                    e.x = (e.x + ctx.prof.effective_speed(target_vx) * dt).clamp(14.0, VIEW_W_F - 14.0);
+                    e.y += ctx.prof.effective_speed(32.0 + ctx.wave as f32 * 2.5) * dt;
                     if e.y > VIEW_H_F - 28.0 {
                         e.y = 32.0;
                     }
@@ -520,16 +547,19 @@ impl AstroViperCartridge {
                         if e.state_t > 0.28 {
                             e.anim_state = SpaceAnimState::Move;
                             let desired = (ctx.px + (e.t * 1.8).sin() * 55.0).clamp(24.0, VIEW_W_F - 24.0);
-                            e.vx = (desired - e.x).clamp(-105.0, 105.0);
+                            let spd = ctx.prof.effective_speed(105.0);
+                            e.vx = (desired - e.x).clamp(-spd, spd);
                         }
                         e.x = (e.x + e.vx * dt).clamp(20.0, VIEW_W_F - 20.0);
                         e.y = e.base_y + (e.t * 2.6).sin() * 10.0;
                         if e.fire_cd <= 0.0 {
                             e.fire_cd = (1.9 - ctx.wave as f32 * 0.08).max(0.9) + self.rng.f32() * 0.7;
-                            for ox in [-5.0f32, 5.0] {
+                            let (tx, _) = ctx.prof.lead_target(e.x, e.y, ctx.px, ctx.py, ctx.pvx, ctx.pvy, 175.0);
+                            let offsets: &[f32] = if ctx.prof.volley_count(2, 1, 2) <= 1 { &[0.0] } else { &[-5.0, 5.0] };
+                            for &ox in offsets {
                                 spawned_bolts.push(SpaceBolt {
                                     x: e.x + ox, y: e.y + 8.0,
-                                    vx: ((ctx.px - e.x) * 0.3).clamp(-55.0, 55.0),
+                                    vx: ((tx - e.x) * 0.32).clamp(-65.0, 65.0),
                                     vy: 175.0,
                                     w: 3.0, h: 7.0, friendly: false, pierce: false,
                                     kind: BoltKind::EnemyDart, color: 0xFFFF4FA3, life: 2.8, t: 0.0, grazed: false,
@@ -570,8 +600,9 @@ impl AstroViperCartridge {
                             e.anim_state = SpaceAnimState::Attack;
                             e.state_t = 0.0;
                             e.fire_cd = 2.6 + self.rng.f32() * 0.8;
-                            let dx = ctx.px - e.x;
-                            let dy = ctx.py - e.y;
+                            let (tx, ty) = ctx.prof.lead_target(e.x, e.y, ctx.px, ctx.py, ctx.pvx, ctx.pvy, 245.0);
+                            let dx = tx - e.x;
+                            let dy = ty - e.y;
                             let len = dx.hypot(dy).max(1.0);
                             spawned_bolts.push(SpaceBolt {
                                 x: e.x, y: e.y + 8.0,

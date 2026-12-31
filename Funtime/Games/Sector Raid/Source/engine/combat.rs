@@ -45,16 +45,6 @@ impl Game {
         });
     }
 
-    pub(super) fn update_lost(&mut self, dt: f32) {
-        for l in &mut self.lost {
-            l.life -= dt;
-            l.vy += 700.0 * dt;
-            l.x += l.vx * dt;
-            l.y += l.vy * dt;
-        }
-        self.lost.retain(|l| l.life > 0.0);
-    }
-
     pub(super) fn update_bullets(&mut self, dt: f32) {
         let mut spawned_from_orbs: Vec<(f32, f32, f32, f32)> = Vec::new();
         let mut orb_puffs: Vec<(f32, f32, u32)> = Vec::new();
@@ -262,6 +252,7 @@ impl Game {
             }
             k.t += dt;
             k.life -= dt;
+            k.pickup_grace = (k.pickup_grace - dt).max(0.0);
             if !k.on_ground {
                 k.vy = (k.vy + GRAVITY * dt).min(MAX_FALL);
                 k.vx = approach(k.vx, 0.0, 95.0 * dt);
@@ -284,6 +275,7 @@ impl Game {
             }
             if !self.player.dead
                 && !k.collected
+                && k.pickup_grace <= 0.0
                 && overlaps(k.x, k.y, k.w, k.h, self.player.x, self.player.y, self.player.w, self.player.h)
             {
                 k.collected = true;
@@ -301,19 +293,18 @@ impl Game {
         let kind = if let Some(f) = forced {
             f
         } else {
-            let need_heal = self.player.hp < MAX_HP - 1;
             let need_weapon = self.player.weapon == WeaponKind::Pulse;
+            let need_life = self.lives < MAX_LIVES;
             let table = [
-                (PickupKind::Health, if need_heal { 0.34 } else { 0.14 }),
-                (PickupKind::Spread, if self.player.weapon == WeaponKind::Spread { 0.07 } else if need_weapon { 0.25 } else { 0.18 }),
-                (PickupKind::Laser, if self.player.weapon == WeaponKind::Laser { 0.06 } else if need_weapon { 0.22 } else { 0.18 }),
-                (PickupKind::Rapid, if self.player.rapid { 0.07 } else { 0.17 }),
-                (PickupKind::Shield, if self.player.shield { 0.06 } else { 0.16 }),
-                (PickupKind::Life, 0.04),
+                (PickupKind::Spread, if self.player.weapon == WeaponKind::Spread { 0.08 } else if need_weapon { 0.30 } else { 0.22 }),
+                (PickupKind::Laser, if self.player.weapon == WeaponKind::Laser { 0.07 } else if need_weapon { 0.28 } else { 0.22 }),
+                (PickupKind::Rapid, if self.player.rapid { 0.08 } else { 0.24 }),
+                (PickupKind::Shield, if self.player.shield { 0.06 } else { 0.20 }),
+                (PickupKind::Life, if need_life { 0.10 } else { 0.02 }),
             ];
             let total: f32 = table.iter().map(|t| t.1).sum();
             let mut roll = self.rng.f32() * total;
-            let mut pick = PickupKind::Health;
+            let mut pick = PickupKind::Spread;
             for &(k, w) in &table {
                 roll -= w;
                 if roll <= 0.0 {
@@ -323,6 +314,11 @@ impl Game {
             }
             pick
         };
+        let vx = (self.rng.f32() - 0.5) * 42.0;
+        self.spawn_pickup_at(x, y, vx, -95.0, 0.0, kind);
+    }
+
+    pub(super) fn spawn_pickup_at(&mut self, x: f32, y: f32, vx: f32, vy: f32, grace: f32, kind: PickupKind) {
         let min_x = if self.arena_locked && self.arena_x >= 0.0 {
             self.arena_x + 12.0
         } else {
@@ -331,19 +327,19 @@ impl Game {
         let max_x = (self.level.width - 24.0).max(min_x + 10.0);
         let sx = (x - 6.0).clamp(min_x, max_x);
         let sy = (y - 8.0).clamp(24.0, GROUND_Y - 14.0);
-        let vx = (self.rng.f32() - 0.5) * 42.0;
         self.pickups.push(Pickup {
             x: sx,
             y: sy,
             w: 12.0,
             h: 12.0,
             vx,
-            vy: -95.0,
+            vy,
             kind,
             t: 0.0,
             on_ground: false,
             life: PICKUP_LIFETIME_SEC,
             max_life: PICKUP_LIFETIME_SEC,
+            pickup_grace: grace,
             collected: false,
         });
         self.burst(sx + 6.0, sy + 6.0, kind.info().color, 6, 95.0, ParticleShape::Plus);
@@ -352,10 +348,6 @@ impl Game {
     fn apply_pickup(&mut self, kind: PickupKind) {
         let info = kind.info();
         let text = match kind {
-            PickupKind::Health => {
-                self.player.hp = (self.player.hp + 1).min(MAX_HP);
-                "+1 ARMOR"
-            }
             PickupKind::Spread => {
                 self.player.weapon = WeaponKind::Spread;
                 self.player.unlocked_weapons |= 2;
@@ -378,14 +370,24 @@ impl Game {
                 "SHIELD"
             }
             PickupKind::Life => {
-                self.lives += 1;
-                self.audio_events.push(AudioEvent::OneUp);
-                info.label
+                if self.lives < MAX_LIVES {
+                    self.lives += 1;
+                    self.audio_events.push(AudioEvent::OneUp);
+                    info.label
+                } else {
+                    self.score += 300;
+                    if self.score > self.hi {
+                        self.hi = self.score;
+                    }
+                    self.audio_events.push(AudioEvent::Pickup);
+                    "MAX LIVES"
+                }
             }
         };
         if kind != PickupKind::Life {
             self.audio_events.push(AudioEvent::Pickup);
         }
+        self.hud_vfx.update(0.0, self.player.hp, self.lives);
         let cx = self.player.x + self.player.w / 2.0;
         let cy = self.player.y + self.player.h / 2.0;
         self.add_floater(cx, self.player.y - 12.0, text, info.color);

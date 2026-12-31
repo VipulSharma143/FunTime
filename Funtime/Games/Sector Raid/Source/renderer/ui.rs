@@ -1,6 +1,6 @@
 use crate::constants::{BossKind, MAX_HP, VIEW_H, VIEW_W};
 use crate::engine::RenderSnapshot;
-use crate::sprites::{icon_glyph, HERO_FACE_ICON};
+use crate::sprites::HERO_FACE_ICON;
 use crate::types::{GfxSettings, HudState, Mode, Preset, StageSummary, TimeMode, WeatherMode};
 pub use funtime_common::{draw_pixel_btn, draw_small_btn, HitButton, UiAction};
 
@@ -65,12 +65,9 @@ pub fn draw_hud(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, hud: &HudSta
         fb.draw_text_outlined("HI", 8, 18, 1, 0xFFFDE047, 0xFF06040E);
         fb.draw_text_outlined(&format!("{:06}", hud.hi.max(0)), 26, 18, 1, 0xFFFEF08A, 0xFF06040E);
 
-        for i in 0..MAX_HP {
-            let col = if i < hud.hp { 0xFFFF5D6C } else { 0xFF3A3355 };
-            fb.draw_bitmap_icon(icon_glyph("heart"), 8 + i * 10, 28, 1, col);
-        }
+        hud.vfx.draw_hearts(fb, 8, 28, 10, hud.hp, 0xFFFF5D6C, 0xFF3A3355);
         if hud.shield {
-            fb.draw_text_outlined("SHIELD", 64, 27, 1, 0xFF7CFF9B, 0xFF06040E);
+            fb.draw_text_outlined("SHIELD", 44, 27, 1, 0xFF7CFF9B, 0xFF06040E);
         }
 
         fb.fill_rect_alpha(8, VIEW_H as i32 - 20, 62, 13, 0xFF161028, 0.85);
@@ -104,8 +101,15 @@ pub fn draw_hud(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, hud: &HudSta
     draw_small_btn(fb, buttons, mute_x, btn_y, 14, 14, if hud.muted { "X" } else { "M" }, UiAction::ToggleMute);
 
     if !title {
-        fb.draw_bitmap_icon(HERO_FACE_ICON, gfx_x - 36, btn_y + 3, 1, 0xFFFFB3A0);
-        fb.draw_text_outlined(&format!("×{}", hud.lives.max(0)), gfx_x - 26, btn_y + 3, 1, 0xFFFFFFFF, 0xFF06040E);
+        hud.vfx.draw_lives_badge(
+            fb,
+            gfx_x - 38,
+            btn_y + 3,
+            HERO_FACE_ICON,
+            0xFFFFB3A0,
+            hud.lives,
+            true,
+        );
 
         let winfo = hud.weapon.info();
         let wx = VIEW_W as i32 - 54;
@@ -187,7 +191,7 @@ pub fn draw_gameover_overlay(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>,
     }
     draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2 - 70, 166, 124, 24, "↻ CONTINUE", 0xFFFFD166, 0xFF8A4A10, 0xFF2A0D12, UiAction::ContinueGame);
     draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2 + 70, 166, 124, 24, "MAIN MENU", 0xFF2B2450, 0xFF0C0918, 0xFFD9D4F5, UiAction::ToTitle);
-    fb.draw_text_centered("ENTER — CONTINUE (SCORE KEPT, 3 LIVES)", VIEW_W as i32 / 2, 204, 1, 0xFF64748B);
+    fb.draw_text_centered("ENTER — CONTINUE (SCORE KEPT, 2 LIVES)", VIEW_W as i32 / 2, 204, 1, 0xFF64748B);
 }
 
 pub fn draw_gfx_menu(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, cursor: usize, gfx: &GfxSettings) {

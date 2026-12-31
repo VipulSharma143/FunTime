@@ -274,6 +274,8 @@ impl Game {
         let ph = self.player.h;
         let p_cx = px + pw * 0.5;
         let p_cy = py + ph * 0.5;
+        let p_vx = self.player.vx;
+        let p_vy = self.player.vy;
         let p_dead = self.player.dead;
 
         // Pre-count enemies already winding up or attacking to prevent simultaneous multi-directional overwhelm
@@ -377,7 +379,7 @@ impl Game {
                         move_v = e.dir as f32 * 140.0;
                         e.anim_state = EnemyAnimState::FastMove;
                     } else if e.burst > 0.0 {
-                        // Bracing crouch while firing burst
+                        // Bracing crouch while firing adaptive volley (leads moving player at higher difficulty)
                         e.anim_state = EnemyAnimState::Attack;
                         e.timer -= dt;
                         if e.timer <= 0.0 && !p_dead {
@@ -386,7 +388,11 @@ impl Game {
                             let sp = 145.0 + (self.stage as f32 * 7.0).min(55.0);
                             let bx = ex + e.dir as f32 * 7.0;
                             let by = e.y + 8.0;
-                            let aim_y = clamp(dy / dist.max(1.0), -0.35, 0.35);
+                            let (tx, ty) = prof.lead_target(bx, by, p_cx, p_cy, p_vx, p_vy, sp);
+                            let tdx = tx - ex;
+                            let tdy = ty - by;
+                            let tdist = tdx.hypot(tdy).max(1.0);
+                            let aim_y = clamp(tdy / tdist, -0.35, 0.35);
                             let norm = (1.0f32).hypot(aim_y);
                             pending_bullets.push(PendingBullet {
                                 x: bx, y: by,
@@ -400,22 +406,22 @@ impl Game {
                         }
                     } else if !p_dead && abs_dx < 58.0 && dy.abs() < 42.0 {
                         // Tactical backstep if player crowds
-                        move_v = -e.dir as f32 * 44.0;
+                        move_v = -e.dir as f32 * prof.effective_speed(44.0);
                         e.anim_state = EnemyAnimState::Move;
                     } else if !p_dead && abs_dx < 230.0 && dy.abs() < 110.0 {
                         if e.shoot_t <= 0.25 && e.shoot_t > 0.0 {
                             e.anim_state = EnemyAnimState::Windup;
                         } else if e.shoot_t <= 0.0 {
                             e.shoot_t = (1.65 - self.stage as f32 * 0.06).max(0.85) + self.rng.f32() * 0.35;
-                            e.burst = 2.0;
+                            e.burst = prof.volley_count(2, 1, 3) as f32;
                             e.timer = 0.05;
                             e.anim_state = EnemyAnimState::Attack;
                         } else {
-                            move_v = e.dir as f32 * (34.0 + self.stage as f32 * 2.5);
+                            move_v = e.dir as f32 * prof.effective_speed(34.0 + self.stage as f32 * 2.5);
                             e.anim_state = EnemyAnimState::Move;
                         }
                     } else {
-                        move_v = e.dir as f32 * 30.0;
+                        move_v = e.dir as f32 * prof.effective_speed(30.0);
                         e.anim_state = EnemyAnimState::Move;
                     }
 
@@ -473,7 +479,7 @@ impl Game {
                         if !p_dead && abs_dx > 12.0 {
                             e.dir = if dx > 0.0 { 1 } else { -1 };
                         }
-                        let spd = if offscreen_hunter { 185.0 } else { 108.0 + (self.stage as f32 * 4.0).min(24.0) };
+                        let spd = if offscreen_hunter { 185.0 } else { prof.effective_speed(108.0 + (self.stage as f32 * 4.0).min(24.0)) };
                         if e.on_ground {
                             if !p_dead && abs_dx < 76.0 && dy.abs() < 26.0 && e.ai_cd <= 0.0 {
                                 e.anim_state = EnemyAnimState::Windup;
@@ -520,13 +526,16 @@ impl Game {
                             e.state_t = 0.0;
                             e.shoot_t = (1.9 - self.stage as f32 * 0.06).max(1.0);
                             if !p_dead {
-                                let vx = clamp(dx * 1.15, -170.0, 170.0);
+                                let (tx, ty) = prof.lead_target(ex, e.y + 6.0, p_cx, p_cy, p_vx, p_vy, 130.0);
+                                let ldx = tx - ex;
+                                let ldy = ty - (e.y + 6.0);
+                                let vx = clamp(ldx * 1.15, -170.0, 170.0);
                                 let vx = if vx.abs() < 65.0 { e.dir as f32 * 85.0 } else { vx };
                                 pending_bullets.push(PendingBullet {
                                     x: ex + e.dir as f32 * 8.0,
                                     y: e.y + 6.0,
                                     vx,
-                                    vy: -215.0 + clamp(dy * 0.6, -70.0, 30.0),
+                                    vy: -215.0 + clamp(ldy * 0.6, -70.0, 30.0),
                                     w: 7.0, h: 7.0, kind: BulletKind::Acid,
                                     color: 0xFFFF9A3C, core: 0xFFFFE45C, grav: 480.0, life: 2.5,
                                 });
@@ -591,7 +600,7 @@ impl Game {
                             e.anim_state = EnemyAnimState::Windup;
                             e.state_t = 0.0;
                         } else {
-                            let speed = if offscreen_hunter { 150.0 } else { 62.0 + self.stage as f32 * 3.5 };
+                            let speed = if offscreen_hunter { 150.0 } else { prof.effective_speed(62.0 + self.stage as f32 * 3.5) };
                             e.vx = approach(e.vx, e.dir as f32 * speed, 650.0 * dt);
                             e.anim_state = EnemyAnimState::Move;
                         }
@@ -641,7 +650,7 @@ impl Game {
                             e.anim_state = EnemyAnimState::Windup;
                             e.state_t = 0.0;
                         } else if e.on_ground {
-                            let speed = if offscreen_hunter { 150.0 } else if e.enraged { 82.0 } else { 50.0 + self.stage as f32 * 2.5 };
+                            let speed = if offscreen_hunter { 150.0 } else if e.enraged { prof.effective_speed(82.0) } else { prof.effective_speed(50.0 + self.stage as f32 * 2.5) };
                             e.vx = approach(e.vx, e.dir as f32 * speed, 550.0 * dt);
                             e.anim_state = if e.enraged { EnemyAnimState::FastMove } else { EnemyAnimState::Move };
                             if !ground_ahead(&self.level, e, e.dir) && !p_dead {
@@ -739,13 +748,16 @@ impl Game {
                                 e.shoot_t = (2.1 - self.stage as f32 * 0.07).max(1.1) + self.rng.f32() * 0.4;
                                 e.anim_state = EnemyAnimState::Attack;
                                 e.state_t = 0.0;
-                                let len = dist.max(1.0);
                                 let sp = 135.0 + (self.stage as f32 * 5.0).min(45.0);
+                                let (tx, ty) = prof.lead_target(ex, ey, p_cx, p_cy, p_vx, p_vy, sp);
+                                let ldx = tx - ex;
+                                let ldy = ty - ey;
+                                let len = ldx.hypot(ldy).max(1.0);
                                 pending_bullets.push(PendingBullet {
                                     x: e.x + e.w * 0.5,
                                     y: e.y + e.h * 0.5,
-                                    vx: (dx / len) * sp,
-                                    vy: (dy / len) * sp,
+                                    vx: (ldx / len) * sp,
+                                    vy: (ldy / len) * sp,
                                     w: 7.0, h: 7.0, kind: BulletKind::Boss,
                                     color: 0xFFC084FC, core: 0xFF4DE2FF, grav: 0.0, life: 3.0,
                                 });
@@ -778,13 +790,16 @@ impl Game {
                             if e.timer <= 0.0 {
                                 e.timer = 0.14;
                                 e.burst -= 1.0;
-                                let len = dist.max(1.0);
                                 let sp = 175.0 + (self.stage as f32 * 7.0).min(60.0);
+                                let (tx, ty) = prof.lead_target(ex, e.y + 6.0, p_cx, p_cy, p_vx, p_vy, sp);
+                                let ldx = tx - ex;
+                                let ldy = ty - (e.y + 6.0);
+                                let len = ldx.hypot(ldy).max(1.0);
                                 pending_bullets.push(PendingBullet {
                                     x: ex + e.dir as f32 * 6.0,
                                     y: e.y + 6.0,
-                                    vx: (dx / len) * sp,
-                                    vy: (dy / len) * sp,
+                                    vx: (ldx / len) * sp,
+                                    vy: (ldy / len) * sp,
                                     w: 8.0, h: 4.0, kind: BulletKind::Beam,
                                     color: 0xFFFFB347, core: 0xFFFFFFFF, grav: 0.0, life: 2.8,
                                 });
@@ -799,7 +814,7 @@ impl Game {
                             e.telegraph_y = p_cy;
                         } else if e.shoot_t <= 0.0 {
                             e.shoot_t = (2.1 - self.stage as f32 * 0.07).max(1.15);
-                            e.burst = 3.0;
+                            e.burst = prof.volley_count(3, 1, 4) as f32;
                             e.timer = 0.02;
                             e.shielded = false;
                             e.telegraph_active = false;
@@ -821,7 +836,8 @@ impl Game {
                     // Tactical Hunter Drone: swoops overhead & behind player, drops gravity plasma bombs when aligned
                     let flank_offset = -self.player.facing as f32 * 44.0;
                     let target_x = clamp(p_cx - e.w * 0.5 + flank_offset, e.home_x - 90.0, e.home_x + 90.0);
-                    e.x += clamp(target_x - e.x, -56.0 * dt, 56.0 * dt);
+                    let dspd = prof.effective_speed(56.0);
+                    e.x += clamp(target_x - e.x, -dspd * dt, dspd * dt);
                     e.y = e.base_y + (e.t * 3.1 + e.home_x * 0.02).sin() * 12.0;
                     e.dir = if dx > 0.0 { 1 } else { -1 };
                     e.anim = (e.t * 11.0) as usize % 2;
@@ -840,12 +856,15 @@ impl Game {
                                 color: 0xFF4DE2FF, core: 0xFFFFFFFF, grav: 260.0, life: 2.2,
                             });
                         } else {
-                            let len = dist.max(1.0);
                             let sp = 128.0 + (self.stage as f32 * 5.0).min(45.0);
+                            let (tx, ty) = prof.lead_target(ex, e.y + e.h - 2.0, p_cx, p_cy, p_vx, p_vy, sp);
+                            let ldx = tx - ex;
+                            let ldy = ty - (e.y + e.h - 2.0);
+                            let len = ldx.hypot(ldy).max(1.0);
                             pending_bullets.push(PendingBullet {
                                 x: ex, y: e.y + e.h - 2.0,
-                                vx: (dx / len) * sp,
-                                vy: (dy / len) * sp,
+                                vx: (ldx / len) * sp,
+                                vy: (ldy / len) * sp,
                                 w: 6.0, h: 6.0, kind: BulletKind::Enemy,
                                 color: 0xFF67E8F9, core: 0xFFFFFFFF, grav: 0.0, life: 2.8,
                             });
@@ -871,7 +890,13 @@ impl Game {
                             e.shoot_t = (2.2 - self.stage as f32 * 0.06).max(1.2);
                             pending_puffs.push((ex, e.y + e.h, 0xFF84CC16, 6));
                             pending_audio.push(AudioEvent::Explode { big: false });
-                            for spread_vx in [-95.0f32, 0.0, 95.0] {
+                            let volley = prof.volley_count(3, 1, 3);
+                            let spreads: &[f32] = match volley {
+                                1 => &[0.0],
+                                2 => &[-55.0, 55.0],
+                                _ => &[-95.0, 0.0, 95.0],
+                            };
+                            for &spread_vx in spreads {
                                 pending_bullets.push(PendingBullet {
                                     x: ex + spread_vx * 0.05,
                                     y: e.y + 4.0,
@@ -929,8 +954,10 @@ impl Game {
                             e.state_t = 0.0;
                             e.ai_cd = 2.0;
                             if !p_dead {
-                                let base_a = dy.atan2(dx);
-                                for off in [-0.22f32, 0.22] {
+                                let (tx, ty) = prof.lead_target(ex, ey, p_cx, p_cy, p_vx, p_vy, 140.0);
+                                let base_a = (ty - ey).atan2(tx - ex);
+                                let offsets: &[f32] = if prof.volley_count(2, 1, 2) <= 1 { &[0.0] } else { &[-0.22, 0.22] };
+                                for &off in offsets {
                                     let a = base_a + off;
                                     pending_bullets.push(PendingBullet {
                                         x: ex, y: ey,
@@ -1105,9 +1132,12 @@ impl Game {
         self.add_floater(x, y, &format!("+{}", n), 0xFFFFE45C);
         while self.score >= self.next_life_at {
             self.next_life_at += 6000;
-            self.lives += 1;
-            self.audio_events.push(AudioEvent::OneUp);
-            self.add_floater(self.player.x + self.player.w / 2.0, self.player.y - 14.0, "1 UP", 0xFF9BE564);
+            if self.lives < MAX_LIVES {
+                self.lives += 1;
+                self.hud_vfx.update(0.0, self.player.hp, self.lives);
+                self.audio_events.push(AudioEvent::OneUp);
+                self.add_floater(self.player.x + self.player.w / 2.0, self.player.y - 14.0, "1 UP", 0xFF9BE564);
+            }
         }
         if self.score > self.hi {
             self.hi = self.score;

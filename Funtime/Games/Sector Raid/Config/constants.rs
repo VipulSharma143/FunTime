@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 pub use funtime_common::{
-    CreatureCategory, WeaponInfo, WeaponKind, MAX_HP, STEP, VIEW_H, VIEW_H_F, VIEW_W, VIEW_W_F,
+    CreatureCategory, WeaponInfo, WeaponKind, DROPPED_ITEM_LIFE_SEC, MAX_HP, MAX_LIVES,
+    START_HP, START_LIVES, STEP, VIEW_H, VIEW_H_F, VIEW_W, VIEW_W_F,
 };
 
 pub const GFX_ROW_COUNT: usize = 10;
@@ -18,8 +19,8 @@ pub const PLAYER_W: f32 = 12.0;
 pub const PLAYER_H: f32 = 16.0;
 
 pub const PLAT_Y: [f32; 5] = [160.0, 128.0, 96.0, 192.0, 64.0];
-pub const SPAWN_FIRST_DELAY: f32 = 1.8;
-pub const PICKUP_LIFETIME_SEC: f32 = 3.0;
+pub const SPAWN_FIRST_DELAY: f32 = 2.2;
+pub const PICKUP_LIFETIME_SEC: f32 = DROPPED_ITEM_LIFE_SEC;
 pub const LEVEL_CLEAR_TIME: f32 = 2.2;
 pub const ROWS: usize = 17;
 pub const GROUND_ROW: i32 = 15;
@@ -226,7 +227,6 @@ impl BossKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PickupKind {
-    Health,
     Spread,
     Laser,
     Rapid,
@@ -245,8 +245,7 @@ pub struct PickupInfo {
 impl PickupKind {
     pub fn info(self) -> PickupInfo {
         match self {
-            PickupKind::Health => PickupInfo { label: "MEDKIT", color: 0xFFFF5D6C, icon: "plus", desc: "+1 ARMOR" },
-            PickupKind::Spread => PickupInfo { label: "SPREAD", color: 0xFFFFB347, icon: "S", desc: "SPREAD SHOT" },
+            PickupKind::Spread => PickupInfo { label: "SPREAD", color: 0xFFFF9A3C, icon: "S", desc: "SPREAD SHOT" },
             PickupKind::Laser => PickupInfo { label: "LASER", color: 0xFF4DE2FF, icon: "L", desc: "PIERCING LASER" },
             PickupKind::Rapid => PickupInfo { label: "RAPID", color: 0xFFFF8AD8, icon: "R", desc: "RAPID FIRE" },
             PickupKind::Shield => PickupInfo { label: "SHIELD", color: 0xFF7CFF9B, icon: "shield", desc: "SHIELD" },
@@ -256,14 +255,14 @@ impl PickupKind {
 }
 
 pub fn spawn_interval(stage: i32) -> f32 {
-    (2.55 - (stage - 1).max(0) as f32 * 0.25).max(0.95)
+    (2.90 - (stage - 1).max(0) as f32 * 0.28).max(1.0)
 }
 
 pub fn spawn_cap(stage: i32) -> usize {
-    (3 + ((stage - 1).max(0) / 2) as usize).min(8)
+    (2 + ((stage - 1).max(0) / 2) as usize).min(8)
 }
 
 pub fn active_screen_cap(stage: i32, profile: &funtime_common::DifficultyProfile) -> usize {
-    let base = (4 + ((stage - 1).max(0) / 2) as usize).min(9) as f32;
+    let base = (3 + ((stage - 1).max(0) / 2) as usize).min(9) as f32;
     (base * profile.spawn_cap_mul).round().clamp(2.0, 12.0) as usize
 }
