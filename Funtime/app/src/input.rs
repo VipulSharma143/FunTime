@@ -267,6 +267,9 @@ pub fn poll_app_input(session: &mut GameSession, vp: (f32, f32, f32, f32), state
     if is_key_pressed(KeyCode::C) && session.in_cd_player() && !session.is_controls_open() {
         session.open_controls();
     }
+    if is_key_pressed(KeyCode::E) && playing && !active_kb.uses_key(ControlKey::E) {
+        session.on_hotkey(Hotkey::CycleWeapon);
+    }
 
     // Menu / CD Player / Controls navigation
     let was_playing = session.is_playing();

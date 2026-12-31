@@ -5,7 +5,7 @@ pub mod physics;
 pub mod player;
 
 use crate::constants::*;
-use crate::level::{generate_level, LevelData};
+use crate::level::{expected_stage_time, generate_level, LevelData};
 use crate::rng::FastRng;
 use crate::types::*;
 
@@ -59,6 +59,7 @@ pub struct Game {
 
     pub spawn_t: f32,
     pub spawn_index: usize,
+    pub kills_since_drop: u32,
     pub cam_x: f32,
     pub time: f32,
     pub stage_time: f32,
@@ -78,6 +79,7 @@ pub struct Game {
     pub next_id: u32,
 
     pub rng: FastRng,
+    pub difficulty: AdaptiveDifficulty,
     pub audio_events: Vec<AudioEvent>,
     idle_demo: PlayerState,
 }
@@ -106,6 +108,7 @@ impl Game {
             boss: None,
             spawn_t: SPAWN_FIRST_DELAY,
             spawn_index: 0,
+            kills_since_drop: 0,
             cam_x: 0.0,
             time: 0.0,
             stage_time: 0.0,
@@ -124,6 +127,7 @@ impl Game {
             jump_queued: false,
             next_id: 1,
             rng: FastRng::new(seed),
+            difficulty: AdaptiveDifficulty::new(),
             audio_events: Vec::with_capacity(16),
             idle_demo: Self::make_player(74.0, GROUND_ROW as f32 * TILE_F - 16.0),
         };
@@ -153,6 +157,7 @@ impl Game {
         self.lives = 3;
         self.next_life_at = 6000;
         self.seed = ((self.rng.next_u64() % 90000) + 1) as u32;
+        self.difficulty = AdaptiveDifficulty::new();
         self.load_stage(1);
         self.mode = Mode::Playing;
         self.clear_reported = false;
@@ -166,10 +171,18 @@ impl Game {
         if self.mode != Mode::Clear {
             return;
         }
+        let hp_ratio = (self.player.hp as f32 / MAX_HP as f32).clamp(0.0, 1.0);
+        self.difficulty.record_stage_clear(hp_ratio);
         self.stage += 1;
-        let (weapon, rapid, shield) = (self.player.weapon, self.player.rapid, self.player.shield);
+        let (weapon, unlocked, rapid, shield) = (
+            self.player.weapon,
+            self.player.unlocked_weapons,
+            self.player.rapid,
+            self.player.shield,
+        );
         self.load_stage(self.stage);
         self.player.weapon = weapon;
+        self.player.unlocked_weapons = unlocked;
         self.player.rapid = rapid;
         self.player.shield = shield;
         self.mode = Mode::Playing;
@@ -180,6 +193,7 @@ impl Game {
     }
 
     pub fn retry_stage(&mut self) {
+        self.difficulty.record_attempt_failed();
         self.lives = 3;
         self.load_stage(self.stage);
         self.mode = Mode::Playing;
@@ -307,6 +321,7 @@ impl Game {
         self.lost.clear();
         self.spawn_t = SPAWN_FIRST_DELAY;
         self.spawn_index = 0;
+        self.kills_since_drop = 0;
         self.cam_x = 0.0;
         self.stage_time = 0.0;
         self.stage_clear_t = 0.0;
@@ -317,6 +332,7 @@ impl Game {
         self.jump_queued = false;
         self.prev_jump = false;
         self.player = Self::make_player(self.level.spawn.x, self.level.spawn.y);
+        self.difficulty.begin_stage(expected_stage_time(stage), 1.0);
         self.idle_demo = Self::make_player(self.level.spawn.x + 34.0, self.level.spawn.y);
         self.portal = Some(Portal {
             x: self.level.portal.x,
@@ -382,6 +398,8 @@ impl Game {
 
     fn update_playing(&mut self, dt: f32) {
         self.stage_time += dt;
+        let hp_ratio = (self.player.hp as f32 / MAX_HP as f32).clamp(0.0, 1.0);
+        self.difficulty.tick(dt, hp_ratio);
         if self.boss_intro > 0.0 {
             self.boss_intro -= dt;
         }
@@ -765,5 +783,159 @@ mod tests {
                 renderer.render(&snap, &hud, &gfx, None);
             }
         }
+    }
+
+    #[test]
+    fn test_adaptive_difficulty_level1_pacing_and_struggle_recovery() {
+        let mut g = Game::new(2026, 0, false);
+        g.start_game();
+        assert_eq!(g.stage, 1);
+        assert_eq!(g.difficulty.tier(), DifficultyTier::Beginner);
+
+        // Run Stage 1 for several seconds without struggling or advancing too fast:
+        // hunters should never spawn behind/around the player at Beginner Stage 1!
+        g.player.x = 180.0;
+        g.cam_x = 80.0;
+        for _ in 0..240 {
+            g.player.invuln = 1.0;
+            g.player.hp = MAX_HP;
+            g.tick(STEP);
+        }
+        let hunters_behind = g
+            .enemies
+            .iter()
+            .filter(|e| e.hunter && e.x < g.cam_x)
+            .count();
+        assert_eq!(hunters_behind, 0, "Level 1 Beginner must not flank/ambush from behind");
+
+        // Skilled performance over multiple evaluation windows climbs difficulty smoothly
+        for sec in 0..50 {
+            if sec % 2 == 0 {
+                g.difficulty.record_shot_fired();
+                g.difficulty.record_shot_hit(2.0);
+                g.difficulty.record_enemy_defeated();
+                g.difficulty.record_attack_dodged();
+            }
+            g.difficulty.tick(1.0, 1.0);
+        }
+        let climbed = g.difficulty.tier();
+        assert!(climbed >= DifficultyTier::Normal, "Skilled play should climb to Normal+, got {:?}", climbed);
+
+        // Struggling / repeated deaths + retry lowers difficulty and activates breathing room
+        g.player.invuln = 0.0;
+        g.kill_player(false);
+        for _ in 0..90 {
+            g.tick(STEP);
+        }
+        g.kill_player(false);
+        for _ in 0..90 {
+            g.tick(STEP);
+        }
+        g.retry_stage();
+        assert!(g.difficulty.tier() < climbed, "Repeated struggle + retry must reduce difficulty");
+        assert!(g.difficulty.breather_active(), "Restart must grant breathing room");
+        assert_eq!(g.difficulty.profile().max_simultaneous_attackers, 1);
+    }
+
+    #[test]
+    fn test_weapon_visuals_and_switching_match_attack() {
+        let mut g = Game::new(3131, 0, false);
+        let mut renderer = crate::renderer::SoftwareRenderer::new(false);
+        let gfx = GfxSettings::default();
+        g.start_game();
+        g.enemies.clear();
+        g.tick(STEP);
+
+        // Render baseline Pulse weapon in player's hands
+        renderer.render(&g.render_snapshot(), &g.hud_state(), &gfx, None);
+        let frame_pulse = renderer.frame().to_vec();
+
+        // Spawn and collect Spread pickup -> updates player weapon visuals and firing pattern
+        g.spawn_pickup(g.player.x + 2.0, g.player.y + 2.0, Some(PickupKind::Spread));
+        g.tick(STEP);
+        assert_eq!(g.player.weapon, WeaponKind::Spread);
+        renderer.render(&g.render_snapshot(), &g.hud_state(), &gfx, None);
+        let frame_spread = renderer.frame().to_vec();
+        assert_ne!(frame_pulse, frame_spread, "Held weapon visual must change on Spread pickup");
+
+        g.bullets.clear();
+        g.player.fire_cd = 0.0;
+        g.input = InputState { fire: true, ..Default::default() };
+        g.tick(STEP);
+        assert_eq!(g.bullets.iter().filter(|b| b.kind == BulletKind::Spread).count(), 3);
+
+        // Spawn and collect Laser pickup -> updates player weapon visuals and firing pattern
+        g.spawn_pickup(g.player.x + 2.0, g.player.y + 2.0, Some(PickupKind::Laser));
+        g.tick(STEP);
+        assert_eq!(g.player.weapon, WeaponKind::Laser);
+        renderer.render(&g.render_snapshot(), &g.hud_state(), &gfx, None);
+        let frame_laser = renderer.frame().to_vec();
+        assert_ne!(frame_spread, frame_laser, "Held weapon visual must change on Laser pickup");
+
+        // Switch weapon back via CycleWeapon hotkey -> visual & projectile sync immediately
+        assert!(g.cycle_weapon());
+        assert_eq!(g.player.weapon, WeaponKind::Pulse);
+        renderer.render(&g.render_snapshot(), &g.hud_state(), &gfx, None);
+        let frame_cycled = renderer.frame().to_vec();
+        assert_ne!(frame_laser, frame_cycled);
+
+        // Rapid Fire upgrade visually modifies the held weapon cleanly and boosts fire rate
+        g.spawn_pickup(g.player.x + 2.0, g.player.y + 2.0, Some(PickupKind::Rapid));
+        g.tick(STEP);
+        assert!(g.player.rapid);
+        renderer.render(&g.render_snapshot(), &g.hud_state(), &gfx, None);
+        assert_ne!(frame_cycled, renderer.frame(), "Rapid upgrade must update held weapon visual");
+
+        // All 8 aim directions render held weapon sprites without errors
+        for (ax, ay) in [(1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1), (0, 1), (1, 1)] {
+            g.player.aim_x = ax;
+            g.player.aim_y = ay;
+            g.player.facing = if ax < 0 { -1 } else if ax > 0 { 1 } else { g.player.facing };
+            renderer.render(&g.render_snapshot(), &g.hud_state(), &gfx, None);
+        }
+    }
+
+    #[test]
+    fn test_enemy_drops_three_second_lifetime_and_single_collection() {
+        let mut g = Game::new(888, 0, false);
+        g.start_game();
+        g.tick(STEP);
+        g.pickups.clear();
+
+        // Defeating enemies reliably triggers power-up drop at enemy location (pity cap <= 4 kills)
+        for i in 0..4 {
+            g.enemies.clear();
+            let mut e = g.make_enemy(EntityKind::Enemy(EnemyKind::Trooper), 220.0 + i as f32 * 5.0, 0.0, GROUND_ROW);
+            e.active = true;
+            g.enemies.push(e);
+            let hp = g.enemies[0].hp + 2.0;
+            g.damage_enemy_by_idx(0, hp, 200.0, true);
+        }
+        assert!(!g.pickups.is_empty(), "Defeated enemies must drop power-ups onto the field");
+
+        // Verify dropped pickup stays available up to ~2.95s and is removed right at 3.0s
+        g.pickups.clear();
+        let drop_x = g.player.x + 120.0;
+        g.spawn_pickup(drop_x, g.player.y, Some(PickupKind::Spread));
+        assert_eq!(g.pickups.len(), 1);
+        for _ in 0..177 {
+            g.tick(STEP); // 2.95s
+        }
+        assert_eq!(g.pickups.len(), 1, "Pickup must remain collectible for nearly the full 3 seconds");
+        for _ in 0..4 {
+            g.tick(STEP); // crosses 3.00s
+        }
+        assert_eq!(g.pickups.len(), 0, "Pickup must be removed automatically after 3 seconds");
+
+        // Verify player moves onto pickup and collects it cleanly ONCE (never double-collected)
+        g.player.hp = 2;
+        g.spawn_pickup(g.player.x + 2.0, g.player.y + 2.0, Some(PickupKind::Health));
+        g.pickups[0].on_ground = true;
+        assert_eq!(g.pickups.len(), 1);
+        for _ in 0..3 {
+            g.tick(STEP);
+        }
+        assert_eq!(g.player.hp, 3, "Health pickup should apply exactly +1 HP once");
+        assert!(g.pickups.is_empty(), "Collected pickup must be removed immediately");
     }
 }

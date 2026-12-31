@@ -190,6 +190,12 @@ pub fn poll_tui_events(
                                 hold.clear();
                             }
                         }
+                        KeyCode::Char('e') | KeyCode::Char('E')
+                            if session.is_playing()
+                                && !session.active_controls().keys.uses_key(ControlKey::E) =>
+                        {
+                            session.on_hotkey(Hotkey::CycleWeapon);
+                        }
                         _ => {}
                     }
                 }

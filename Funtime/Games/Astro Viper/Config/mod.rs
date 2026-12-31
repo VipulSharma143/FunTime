@@ -27,8 +27,13 @@ pub const INITIAL_SHIELD_SEC: f32 = 2.0;
 pub const INITIAL_INVULN_SEC: f32 = 1.4;
 pub const WEAPON_UPGRADE_SEC: f32 = 11.0;
 pub const OVERDRIVE_SEC: f32 = 7.5;
+pub const PICKUP_LIFETIME_SEC: f32 = 3.0;
 pub const WAVE_CLEAR_BONUS: i32 = 600;
 pub const WAVE_CLEAR_DELAY_SEC: f32 = 1.35;
+
+pub fn expected_wave_time(wave: i32) -> f32 {
+    22.0 + (wave.max(1) as f32) * 3.0 + if SpaceBossKind::for_wave(wave).is_some() { 18.0 } else { 0.0 }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpaceWeapon {

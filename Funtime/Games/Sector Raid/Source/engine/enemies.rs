@@ -21,6 +21,7 @@ struct PendingBullet {
 
 impl Game {
     pub(super) fn make_enemy(&mut self, kind: EntityKind, cx: f32, top_y: f32, row: i32) -> Enemy {
+        let prof = self.difficulty.profile();
         let (w, h, base_hp, score, flying, heavy) = match kind {
             EntityKind::Boss(bk) => {
                 let (bw, bh) = bk.size();
@@ -32,6 +33,7 @@ impl Game {
             }
         };
         let is_boss = matches!(kind, EntityKind::Boss(_));
+        let is_pod = matches!(kind, EntityKind::Enemy(EnemyKind::Pod));
         let x = cx - w / 2.0;
         let y = if flying { top_y } else { row as f32 * TILE_F - h };
         let hp_scale = if is_boss { 0.0 } else { ((self.stage - 1).max(0) / 3) as f32 };
@@ -43,9 +45,13 @@ impl Game {
                     BossKind::VoidArchitect => 30.0 + self.stage as f32 * 5.0,
                     BossKind::CrimsonCommander => 28.0 + self.stage as f32 * 5.0,
                 };
-                mult
+                (mult * prof.boss_hp_mul).round().max(18.0)
             }
-            EntityKind::Enemy(_) => base_hp + if heavy { hp_scale } else { 0.0 },
+            EntityKind::Enemy(_) if is_pod => base_hp,
+            EntityKind::Enemy(_) => {
+                let raw = base_hp + if heavy { hp_scale } else { 0.0 };
+                (raw * prof.enemy_hp_mul).round().max(1.0)
+            }
         };
         let range = if matches!(kind, EntityKind::Enemy(EnemyKind::Sentry)) || flying || is_boss {
             0.0
@@ -78,12 +84,12 @@ impl Game {
             dead: false,
             dead_t: 0.0,
             score,
-            shoot_t: 0.8 + self.rng.f32() * 1.1,
+            shoot_t: (0.85 + self.rng.f32() * 1.15) * prof.fire_cooldown_mul,
             burst: 0.0,
             anim: 0,
             anim_state: EnemyAnimState::Idle,
             state_t: 0.0,
-            ai_cd: 0.5 + self.rng.f32() * 0.9,
+            ai_cd: (0.55 + self.rng.f32() * 0.9) / prof.special_aggression.max(0.3),
             shielded: matches!(kind, EntityKind::Enemy(EnemyKind::Sentry)),
             enraged: false,
             telegraph_active: false,
@@ -106,6 +112,10 @@ impl Game {
         if self.player.dead {
             return;
         }
+        let prof = self.difficulty.profile();
+        if prof.breather_active {
+            return;
+        }
         let limit = if self.level.has_boss {
             self.arena_x - VIEW_W_F / 2.0
         } else {
@@ -118,21 +128,44 @@ impl Game {
         if self.spawn_t > 0.0 {
             return;
         }
-        let alive = self.enemies.iter().filter(|e| e.hunter && !e.dead).count();
-        let cap = spawn_cap(self.stage);
-        if alive >= cap {
+
+        let hunters_alive = self.enemies.iter().filter(|e| e.hunter && !e.dead).count();
+        let active_nearby = self
+            .enemies
+            .iter()
+            .filter(|e| !e.dead && e.active && e.kind != EntityKind::Enemy(EnemyKind::Pod))
+            .count();
+        let hunter_cap = ((spawn_cap(self.stage) as f32) * prof.spawn_cap_mul)
+            .round()
+            .clamp(1.0, 10.0) as usize;
+        let screen_cap = active_screen_cap(self.stage, &prof);
+        if hunters_alive >= hunter_cap || active_nearby >= screen_cap {
+            self.spawn_t = 0.65;
             return;
         }
-        self.spawn_t = spawn_interval(self.stage);
+        self.spawn_t = spawn_interval(self.stage) * prof.spawn_interval_mul;
 
+        // Progressive directional pacing: Beginner / Easy / Stage 1 early encounters come from ahead
+        // rather than surrounding the player from every direction at once.
         const PATTERN: [&str; 6] = ["front", "back", "air", "ambush", "front", "flank"];
         let i = self.spawn_index;
         self.spawn_index += 1;
-        let side = PATTERN[i % PATTERN.len()];
+        let mut side = PATTERN[i % PATTERN.len()];
+
+        let beginner_or_stage1_easy =
+            !prof.allow_rear_ambush || (self.stage == 1 && prof.tier <= DifficultyTier::Easy);
+        if beginner_or_stage1_easy {
+            side = if i % 4 == 2 { "air" } else { "front" };
+        } else if matches!(side, "back" | "flank" | "ambush") && self.rng.f32() > prof.flank_chance {
+            side = "front";
+        }
 
         match side {
             "air" => {
-                let from_left = (i / PATTERN.len()) % 2 == 0 && self.cam_x > 20.0;
+                let from_left = !beginner_or_stage1_easy
+                    && (i / PATTERN.len()) % 2 == 0
+                    && self.cam_x > 20.0
+                    && self.rng.f32() < prof.flank_chance;
                 let x = if from_left { self.cam_x - 16.0 } else { self.cam_x + VIEW_W_F + 16.0 };
                 let kind = if self.stage >= 3 && i % 2 == 0 {
                     EnemyKind::Vespoid
@@ -141,15 +174,20 @@ impl Game {
                 } else {
                     EnemyKind::Drone
                 };
-                self.add_hunter(kind, x, Some(90.0 + (i % 3) as f32 * 24.0));
+                self.add_hunter(kind, x, Some(88.0 + (i % 3) as f32 * 24.0));
             }
             "ambush" => {
-                let off = 85.0 + self.rng.f32() * 65.0;
-                let first = if self.rng.f32() < 0.5 { 1.0 } else { -1.0 };
-                let x = [first, -first].iter().map(|d| self.player.x + d * off).find(|&v| self.clear_ground(v));
+                let off = 112.0 + self.rng.f32() * 55.0;
+                let x = if self.clear_ground(self.player.x + off) {
+                    Some(self.player.x + off)
+                } else if !beginner_or_stage1_easy && self.clear_ground(self.player.x - off) {
+                    Some(self.player.x - off)
+                } else {
+                    None
+                };
                 if let Some(x) = x {
                     let kind = match self.stage {
-                        1 => EnemyKind::Skitter,
+                        1 => EnemyKind::Crawler,
                         2 => EnemyKind::Assassin,
                         _ => if i % 2 == 0 { EnemyKind::Stalker } else { EnemyKind::Skitter },
                     };
@@ -158,29 +196,34 @@ impl Game {
             }
             "flank" => {
                 if let Some(x) = self.edge_x(true).or_else(|| self.edge_x(false)) {
-                    let kind = match self.stage {
-                        1 => EnemyKind::Crawler,
-                        2 => EnemyKind::Assassin,
-                        3 => EnemyKind::Crawler,
-                        _ => if i % 2 == 0 { EnemyKind::Assassin } else { EnemyKind::Stalker },
-                    };
-                    self.add_hunter(kind, x, None);
+                    if (x - self.player.x).abs() >= 108.0 {
+                        let kind = match self.stage {
+                            1 => EnemyKind::Crawler,
+                            2 => EnemyKind::Assassin,
+                            3 => EnemyKind::Crawler,
+                            _ => if i % 2 == 0 { EnemyKind::Assassin } else { EnemyKind::Stalker },
+                        };
+                        self.add_hunter(kind, x, None);
+                    }
                 }
             }
             _ => {
-                if let Some(x) = self.edge_x(side == "back").or_else(|| self.edge_x(false)) {
-                    let kind = match (self.stage, i % 3) {
-                        (1, 0) => EnemyKind::Trooper,
-                        (1, 1) => EnemyKind::Crawler,
-                        (1, _) => EnemyKind::Skitter,
-                        (2, 0) => EnemyKind::Trooper,
-                        (2, 1) => EnemyKind::Assassin,
-                        (2, _) => EnemyKind::Crawler,
-                        (_, 0) => EnemyKind::Pyro,
-                        (_, 1) => EnemyKind::Assassin,
-                        (_, _) => EnemyKind::Crawler,
-                    };
-                    self.add_hunter(kind, x, None);
+                let back = side == "back" && !beginner_or_stage1_easy;
+                if let Some(x) = self.edge_x(back).or_else(|| self.edge_x(false)) {
+                    if (x - self.player.x).abs() >= 108.0 {
+                        let kind = match (self.stage, i % 3) {
+                            (1, 0) => EnemyKind::Trooper,
+                            (1, 1) => EnemyKind::Crawler,
+                            (1, _) => EnemyKind::Skitter,
+                            (2, 0) => EnemyKind::Trooper,
+                            (2, 1) => EnemyKind::Assassin,
+                            (2, _) => EnemyKind::Crawler,
+                            (_, 0) => EnemyKind::Pyro,
+                            (_, 1) => EnemyKind::Assassin,
+                            (_, _) => EnemyKind::Crawler,
+                        };
+                        self.add_hunter(kind, x, None);
+                    }
                 }
             }
         }
@@ -219,6 +262,7 @@ impl Game {
     }
 
     pub(super) fn update_enemies(&mut self, dt: f32) {
+        let prof = self.difficulty.profile();
         let mut pending_bullets: Vec<PendingBullet> = Vec::with_capacity(16);
         let mut pending_puffs: Vec<(f32, f32, u32, usize)> = Vec::with_capacity(12);
         let mut pending_audio: Vec<AudioEvent> = Vec::with_capacity(8);
@@ -232,13 +276,23 @@ impl Game {
         let p_cy = py + ph * 0.5;
         let p_dead = self.player.dead;
 
+        // Pre-count enemies already winding up or attacking to prevent simultaneous multi-directional overwhelm
+        let current_attackers = self
+            .enemies
+            .iter()
+            .filter(|e| !e.dead && e.active && matches!(e.anim_state, EnemyAnimState::Windup | EnemyAnimState::Attack))
+            .count();
+        let mut attacker_budget = prof.max_simultaneous_attackers.saturating_sub(current_attackers);
+
         // Pre-collect active friendly bullet positions near enemies so agile enemies (Assassin/PsyEye) can react!
         let mut incoming_threat: [Option<(f32, f32)>; 4] = [None; 4];
         let mut threat_count = 0usize;
-        for b in &self.bullets {
-            if b.friendly && threat_count < 4 {
-                incoming_threat[threat_count] = Some((b.x + b.w * 0.5, b.y + b.h * 0.5));
-                threat_count += 1;
+        if prof.special_aggression >= 0.45 {
+            for b in &self.bullets {
+                if b.friendly && threat_count < 4 {
+                    incoming_threat[threat_count] = Some((b.x + b.w * 0.5, b.y + b.h * 0.5));
+                    threat_count += 1;
+                }
             }
         }
 
@@ -269,9 +323,11 @@ impl Game {
             e.t += dt;
             e.state_t += dt;
             e.hit_flash = (e.hit_flash - dt).max(0.0);
-            e.shoot_t -= dt;
-            e.ai_cd = (e.ai_cd - dt).max(0.0);
+            // Adaptive cooldown pacing: higher fire_cooldown_mul gives struggling/Beginner players more breathing room.
+            e.shoot_t -= dt / prof.fire_cooldown_mul.max(0.5);
+            e.ai_cd = (e.ai_cd - dt * prof.special_aggression).max(0.0);
 
+            let prev_state = e.anim_state;
             let EntityKind::Enemy(kind) = e.kind else {
                 continue;
             };
@@ -283,6 +339,22 @@ impl Game {
             let dist = dx.hypot(dy);
             let abs_dx = dx.abs();
             let offscreen_hunter = e.hunter && (e.x + e.w < self.cam_x || e.x > self.cam_x + VIEW_W_F);
+
+            // Prevent sudden close-range ambush shots immediately after respawn/restart breather
+            if prof.breather_active && dist < 145.0 && e.shoot_t <= 0.15 {
+                e.shoot_t = 0.65;
+            }
+            // Hold back extra regular enemies from attacking all at once beyond attacker_budget
+            if attacker_budget == 0
+                && !matches!(prev_state, EnemyAnimState::Windup | EnemyAnimState::Attack)
+            {
+                if e.shoot_t <= 0.05 {
+                    e.shoot_t = 0.25;
+                }
+                if e.ai_cd <= 0.05 {
+                    e.ai_cd = 0.30;
+                }
+            }
 
             if e.hunter && kind.is_flying() {
                 e.home_x = approach(e.home_x, p_cx, 58.0 * dt);
@@ -896,13 +968,24 @@ impl Game {
                 e.dead = true;
                 e.dead_t = 1.0;
             }
+            if !matches!(prev_state, EnemyAnimState::Windup | EnemyAnimState::Attack)
+                && matches!(e.anim_state, EnemyAnimState::Windup | EnemyAnimState::Attack)
+            {
+                attacker_budget = attacker_budget.saturating_sub(1);
+            }
             if e.dead && kind == EnemyKind::Skitter && e.dead_t < 0.05 {
                 death_bursts.push((ex, ey, 0.0, 0.0));
             }
         }
 
+        let spd_mul = prof.projectile_speed_mul;
         for pb in pending_bullets {
-            self.add_bullet(pb.x, pb.y, pb.vx, pb.vy, pb.w, pb.h, 1.0, pb.kind, pb.color, pb.core, 0, pb.grav, pb.life);
+            let (vx, vy) = if pb.grav == 0.0 {
+                (pb.vx * spd_mul, pb.vy * spd_mul)
+            } else {
+                (pb.vx * spd_mul.clamp(0.82, 1.12), pb.vy)
+            };
+            self.add_bullet(pb.x, pb.y, vx, vy, pb.w, pb.h, 1.0, pb.kind, pb.color, pb.core, 0, pb.grav, pb.life);
         }
         for (x, y, col, count) in pending_puffs {
             self.puff(x, y, col, count);
@@ -991,6 +1074,7 @@ impl Game {
         self.shake = self.shake.max(3.5);
         self.audio_events.push(AudioEvent::Explode { big: false });
         self.add_score(score, cx, cy);
+        self.difficulty.record_enemy_defeated();
 
         // Skitter explodes into two tiny arcing acid droplets when destroyed!
         if kind == EntityKind::Enemy(EnemyKind::Skitter) {
@@ -999,8 +1083,20 @@ impl Game {
             }
         }
         if kind == EntityKind::Enemy(EnemyKind::Pod) {
+            self.kills_since_drop = 0;
             self.spawn_pickup(cx, cy, None);
             self.audio_events.push(AudioEvent::PodBreak);
+        } else if let EntityKind::Enemy(k) = kind {
+            self.kills_since_drop += 1;
+            let prof = self.difficulty.profile();
+            let base_chance = if k.is_heavy() { 0.40 } else { 0.18 };
+            let stage1_bonus = if self.stage == 1 { 0.10 } else { 0.0 };
+            let drop_chance = (base_chance + stage1_bonus + prof.drop_bonus).clamp(0.15, 0.85);
+            let pity_limit = if prof.tier <= DifficultyTier::Easy { 3 } else { 4 };
+            if self.kills_since_drop >= pity_limit || self.rng.f32() < drop_chance {
+                self.kills_since_drop = 0;
+                self.spawn_pickup(cx, cy, None);
+            }
         }
     }
 

@@ -54,6 +54,7 @@ pub struct SpaceBolt {
     pub color: u32,
     pub life: f32,
     pub t: f32,
+    pub grazed: bool,
 }
 
 pub struct SpaceEnemy {
@@ -116,6 +117,8 @@ pub struct SpacePickup {
     pub kind: SpacePickupKind,
     pub t: f32,
     pub life: f32,
+    pub max_life: f32,
+    pub collected: bool,
 }
 
 pub struct Spark {

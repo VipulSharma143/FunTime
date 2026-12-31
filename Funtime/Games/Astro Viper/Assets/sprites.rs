@@ -33,10 +33,14 @@ pub enum SpaceSpriteId {
     BossOvermind,
     BossValkyrie,
     BossValkyrieDash,
+    // Ship Mounted Weapon Pods (20x14 overlays)
+    MountPulse,
+    MountTwin,
+    MountSpread,
 }
 
 impl SpaceSpriteId {
-    pub const COUNT: usize = SpaceSpriteId::BossValkyrieDash as usize + 1;
+    pub const COUNT: usize = SpaceSpriteId::MountSpread as usize + 1;
 }
 
 fn hex_rgba(hex: &str) -> [u8; 4] {
@@ -663,6 +667,61 @@ impl SpaceSpriteBank {
             "................",
         ]);
 
+        let svec = |slice: &[&str]| -> Vec<String> { slice.iter().map(|s| (*s).to_string()).collect() };
+        let mount_pal: &[(char, &str)] = &[
+            ('k', "#090d1a"), ('s', "#64748b"), ('l', "#cbd5e1"),
+            ('y', "#ffe45c"), ('c', "#4de2ff"), ('w', "#ffffff"),
+            ('o', "#ff9a3c"), ('a', "#ffd166"),
+        ];
+        let mount_pulse = svec(&[
+            "........kkkk........",
+            "........kwwk........",
+            "........kyyk........",
+            "........kssk........",
+            ".........kk.........",
+            "....................",
+            "....................",
+            "....................",
+            "....................",
+            "....................",
+            "....................",
+            "....................",
+            "....................",
+            "....................",
+        ]);
+        let mount_twin = svec(&[
+            "..kkk..........kkk..",
+            "..kwk..........kwk..",
+            "..kck..........kck..",
+            "..kck..........kck..",
+            ".kcsck........kcwck.",
+            ".ksssk........ksssk.",
+            ".kslsk........kslsk.",
+            "..kkk..........kkk..",
+            "....................",
+            "....................",
+            "....................",
+            "....................",
+            "....................",
+            "....................",
+        ]);
+        let mount_spread = svec(&[
+            "........kkkk........",
+            ".kkk....kaak....kkk.",
+            ".kak...koooak...kak.",
+            "koook..ksssk...koook",
+            "koook...kkk....koook",
+            "ksssk..........ksssk",
+            ".kkk............kkk.",
+            "....................",
+            "....................",
+            "....................",
+            "....................",
+            "....................",
+            "....................",
+            "....................",
+        ]);
+
         let dread = build_dreadnought();
         let lev = build_leviathan();
         let mind = build_overmind();
@@ -698,6 +757,9 @@ impl SpaceSpriteBank {
             bake(&mind, boss_mind_pal),
             bake(&valk, boss_valk_pal),
             bake(&valk_dash, boss_valk_pal),
+            bake(&mount_pulse, mount_pal),
+            bake(&mount_twin, mount_pal),
+            bake(&mount_spread, mount_pal),
         ];
         debug_assert_eq!(slots.len(), SpaceSpriteId::COUNT);
         Self { slots }

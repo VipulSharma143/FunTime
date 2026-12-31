@@ -43,6 +43,7 @@ pub enum UiAction {
     CloseChangelog,
     ChangelogPrev,
     ChangelogNext,
+    CycleWeapon,
 }
 
 #[derive(Debug, Clone, Copy)]

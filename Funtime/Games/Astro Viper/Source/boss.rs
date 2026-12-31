@@ -66,15 +66,30 @@ impl AstroViperCartridge {
             return;
         }
 
-        b.timer -= dt;
+        let prof = self.difficulty.profile();
+        let dt_mul = match b.state {
+            SpaceBossState::Telegraph => 1.0 / prof.boss_telegraph_mul.max(0.5),
+            SpaceBossState::Move => 1.0 / prof.fire_cooldown_mul.clamp(0.85, 1.35),
+            _ => 1.0,
+        };
+        b.timer -= dt * dt_mul;
         let bcx = b.x + b.w * 0.5;
         let bcy = b.y + b.h * 0.5;
+        let bolts_before = self.bolts.len();
 
         match b.kind {
             SpaceBossKind::Dreadnought => self.tick_dreadnought(&mut b, dt, bcx, bcy, out),
             SpaceBossKind::LeviathanHydra => self.tick_leviathan(&mut b, dt, bcx, bcy, out),
             SpaceBossKind::AstralOvermind => self.tick_overmind(&mut b, dt, bcx, bcy, out),
             SpaceBossKind::ValkyriePrime => self.tick_valkyrie(&mut b, dt, bcx, bcy, out),
+        }
+
+        let bolt_spd = prof.projectile_speed_mul.clamp(0.82, 1.12);
+        for new_b in &mut self.bolts[bolts_before..] {
+            if !new_b.friendly {
+                new_b.vx *= bolt_spd;
+                new_b.vy *= bolt_spd;
+            }
         }
 
         self.boss = Some(b);
@@ -124,7 +139,7 @@ impl AstroViperCartridge {
                         self.bolts.push(SpaceBolt {
                             x: bcx, y: b.y + b.h, vx, vy: 220.0,
                             w: 5.0, h: 12.0, friendly: false, pierce: false,
-                            kind: BoltKind::EnemyBeam, color: 0xFF4DE2FF, life: 2.2, t: 0.0,
+                            kind: BoltKind::EnemyBeam, color: 0xFF4DE2FF, life: 2.2, t: 0.0, grazed: false,
                         });
                     }
                     b.burst += 1.0;
@@ -144,7 +159,7 @@ impl AstroViperCartridge {
                             self.bolts.push(SpaceBolt {
                                 x: wing_x, y: b.y + b.h - 4.0, vx, vy: 155.0 + b.phase as f32 * 10.0,
                                 w: 4.0, h: 7.0, friendly: false, pierce: false,
-                                kind: BoltKind::EnemyDart, color: 0xFFFF9A3C, life: 3.0, t: 0.0,
+                                kind: BoltKind::EnemyDart, color: 0xFFFF9A3C, life: 3.0, t: 0.0, grazed: false,
                             });
                         }
                     }
@@ -160,7 +175,8 @@ impl AstroViperCartridge {
             }
             SpaceBossState::Special => {
                 if self.enemies.len() < 2 {
-                    let e = make_space_enemy(SpaceEnemyKind::AegisDrone, bcx, b.y + b.h + 12.0, b.shots, self.wave, &mut self.next_id, &mut self.rng);
+                    let prof = self.difficulty.profile();
+                    let e = make_space_enemy(SpaceEnemyKind::AegisDrone, bcx, b.y + b.h + 12.0, b.shots, self.wave, &prof, &mut self.next_id, &mut self.rng);
                     self.enemies.push(e);
                     self.emit_burst(bcx, bcy, 0xFF4DE2FF, 10);
                 }
@@ -222,7 +238,7 @@ impl AstroViperCartridge {
                         self.bolts.push(SpaceBolt {
                             x: bcx, y: b.y + b.h, vx, vy: 145.0,
                             w: 5.0, h: 5.0, friendly: false, pierce: false,
-                            kind: BoltKind::EnemyAcid, color: 0xFF84CC16, life: 2.8, t: 0.0,
+                            kind: BoltKind::EnemyAcid, color: 0xFF84CC16, life: 2.8, t: 0.0, grazed: false,
                         });
                     }
                     out.audio_events.push(AudioEvent::EnemyShoot);
@@ -239,7 +255,7 @@ impl AstroViperCartridge {
                             x: bcx, y: b.y + b.h - 6.0,
                             vx: a.cos() * 140.0, vy: a.sin() * 140.0,
                             w: 4.0, h: 5.0, friendly: false, pierce: false,
-                            kind: BoltKind::EnemyAcid, color: 0xFFF43F5E, life: 3.0, t: 0.0,
+                            kind: BoltKind::EnemyAcid, color: 0xFFF43F5E, life: 3.0, t: 0.0, grazed: false,
                         });
                     }
                     out.audio_events.push(AudioEvent::EnemyShoot);
@@ -254,7 +270,8 @@ impl AstroViperCartridge {
             }
             SpaceBossState::Special => {
                 if self.enemies.len() < 2 {
-                    let e = make_space_enemy(SpaceEnemyKind::StarLeech, bcx, b.y + b.h + 10.0, b.shots, self.wave, &mut self.next_id, &mut self.rng);
+                    let prof = self.difficulty.profile();
+                    let e = make_space_enemy(SpaceEnemyKind::StarLeech, bcx, b.y + b.h + 10.0, b.shots, self.wave, &prof, &mut self.next_id, &mut self.rng);
                     self.enemies.push(e);
                 }
                 b.state = SpaceBossState::Recover;
@@ -320,7 +337,7 @@ impl AstroViperCartridge {
                             x: bcx, y: bcy,
                             vx: a.cos() * 115.0, vy: a.sin() * 115.0,
                             w: 4.0, h: 6.0, friendly: false, pierce: false,
-                            kind: BoltKind::EnemyAimed, color: 0xFFC084FC, life: 3.4, t: 0.0,
+                            kind: BoltKind::EnemyAimed, color: 0xFFC084FC, life: 3.4, t: 0.0, grazed: false,
                         });
                     }
                     out.audio_events.push(AudioEvent::EnemyShoot);
@@ -347,7 +364,7 @@ impl AstroViperCartridge {
                         self.bolts.push(SpaceBolt {
                             x: bx, y: 24.0, vx: 0.0, vy: 255.0,
                             w: 8.0, h: 16.0, friendly: false, pierce: false,
-                            kind: BoltKind::EnemyBeam, color: 0xFF22D3EE, life: 1.8, t: 0.0,
+                            kind: BoltKind::EnemyBeam, color: 0xFF22D3EE, life: 1.8, t: 0.0, grazed: false,
                         });
                     }
                 }
@@ -414,7 +431,7 @@ impl AstroViperCartridge {
                             x: bcx, y: b.y + b.h,
                             vx: a.cos() * 195.0, vy: a.sin() * 195.0,
                             w: 4.0, h: 9.0, friendly: false, pierce: false,
-                            kind: BoltKind::EnemyBeam, color: 0xFFFF4FA3, life: 2.5, t: 0.0,
+                            kind: BoltKind::EnemyBeam, color: 0xFFFF4FA3, life: 2.5, t: 0.0, grazed: false,
                         });
                     }
                     b.state = SpaceBossState::Recover;
@@ -430,7 +447,7 @@ impl AstroViperCartridge {
                             x: (bcx + ox).clamp(20.0, VIEW_W_F - 20.0), y: b.y + b.h,
                             vx: ox * 0.4, vy: 62.0,
                             w: 6.0, h: 6.0, friendly: false, pierce: false,
-                            kind: BoltKind::EnemyMine, color: 0xFFFFE45C, life: 4.5, t: 0.0,
+                            kind: BoltKind::EnemyMine, color: 0xFFFFE45C, life: 4.5, t: 0.0, grazed: false,
                         });
                     }
                     out.audio_events.push(AudioEvent::EnemyShoot);
@@ -449,7 +466,7 @@ impl AstroViperCartridge {
                             x: bcx, y: bcy + 10.0,
                             vx: a.cos() * 185.0, vy: a.sin() * 185.0,
                             w: 4.0, h: 8.0, friendly: false, pierce: false,
-                            kind: BoltKind::EnemyDart, color: 0xFF4DE2FF, life: 2.8, t: 0.0,
+                            kind: BoltKind::EnemyDart, color: 0xFF4DE2FF, life: 2.8, t: 0.0, grazed: false,
                         });
                     }
                     out.audio_events.push(AudioEvent::EnemyShoot);

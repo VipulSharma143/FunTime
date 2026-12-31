@@ -3,7 +3,7 @@ use crate::constants::*;
 use crate::engine::RenderSnapshot;
 use crate::level::{is_solid, LevelData, T_BLOCK, T_BRICK, T_EMPTY, T_GROUND, T_METAL, T_PLAT, T_SPIKE};
 use crate::rng::{hash2, FastRng};
-use crate::sprites::{icon_glyph, SpriteBank, SpriteId};
+use crate::sprites::{icon_glyph, SpriteBank, SpriteId, WeaponOrient};
 use crate::types::{BossState, Bullet, BulletKind, Enemy, EnemyAnimState, EntityKind, GfxSettings, Mode, ParticleShape, Pickup, Portal};
 
 use super::backdrop::for_each_vent_column;
@@ -614,15 +614,24 @@ pub fn draw_portal(fb: &mut FrameBuffer, p: &Portal, time: f32, ox: i32, oy: i32
 
 pub fn draw_pickup(fb: &mut FrameBuffer, p: &Pickup, time: f32, ox: i32, oy: i32) {
     let info = p.kind.info();
-    let bob = ((time * 4.0 + p.x * 0.05).sin() * 2.0).round() as i32;
+    let bob = ((time * 4.5 + p.x * 0.05).sin() * 2.0).round() as i32;
     let x = p.x.round() as i32 + ox;
     let y = p.y.round() as i32 + oy + bob;
-    fb.fill_circle_alpha(x + 6, y + 6, 9, info.color, 0.35);
-    fb.fill_rect(x - 1, y - 1, 14, 14, 0xFF0E0B16);
-    fb.fill_rect(x, y, 12, 12, info.color);
-    fb.fill_rect(x + 1, y + 1, 10, 10, 0xFF0E0B16);
-    fb.fill_rect(x + 2, y + 2, 8, 8, info.color);
-    fb.draw_bitmap_icon(icon_glyph(info.icon), x + 3, y + 3, 1, 0xFF0E0B16);
+    let blink_hide = p.life < 0.9 && ((p.t * 16.0) as i32 & 1 == 0);
+    let pulse = 0.28 + 0.14 * (time * 6.0).sin().abs();
+    fb.fill_circle_alpha(x + 6, y + 6, 9, info.color, if blink_hide { pulse * 0.4 } else { pulse });
+    if !blink_hide {
+        fb.fill_rect(x - 1, y - 1, 14, 14, 0xFF0E0B16);
+        fb.fill_rect(x, y, 12, 12, info.color);
+        fb.fill_rect(x + 1, y + 1, 10, 10, 0xFF0E0B16);
+        fb.fill_rect(x + 2, y + 2, 8, 8, info.color);
+        fb.draw_bitmap_icon(icon_glyph(info.icon), x + 3, y + 3, 1, 0xFF0E0B16);
+    }
+    // Crisp 3-second lifetime countdown indicator right underneath pickup
+    let frac = (p.life / p.max_life.max(0.01)).clamp(0.0, 1.0);
+    let bw = (12.0 * frac).round().max(1.0) as i32;
+    fb.fill_rect(x, y + 14, 12, 2, 0xFF0E0B16);
+    fb.fill_rect(x, y + 14, bw, 1, info.color);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -671,6 +680,8 @@ pub fn draw_lost(fb: &mut FrameBuffer, s: &RenderSnapshot<'_>, ox: i32, oy: i32)
             t: 0.0,
             on_ground: false,
             life: 1.0,
+            max_life: 1.0,
+            collected: false,
         };
         draw_pickup(fb, &fake, s.time, ox, oy);
     }
@@ -1070,36 +1081,111 @@ pub fn draw_player(fb: &mut FrameBuffer, sprites: &SpriteBank, fx: &mut SceneFxS
     }
     fb.blit_sprite(spr, px, py, flip, false, squash, 1.0);
 
-    // Directional barrel & subtle reticle indicator when aiming Up / Down / Diagonally
+    // Held Weapon Sprite & Animations (synchronized with equipped WeaponKind, Rapid state, 8-way aim, and recoil)
+    let orient = if p.aim_y < 0 && p.aim_x == 0 {
+        WeaponOrient::Up
+    } else if p.aim_y < 0 {
+        WeaponOrient::DiagUp
+    } else if p.aim_y > 0 && p.aim_x == 0 {
+        WeaponOrient::Down
+    } else if p.aim_y > 0 {
+        WeaponOrient::DiagDown
+    } else {
+        WeaponOrient::Horiz
+    };
     let ax = p.aim_x as f32;
     let ay = p.aim_y as f32;
     let alen = (ax * ax + ay * ay).sqrt().max(1.0);
     let dx = ax / alen;
     let dy = ay / alen;
-    let barrel_cx = p.x + p.w * 0.5 + ox as f32;
-    let barrel_cy = p.y + 8.0 + oy as f32;
-    if p.aim_y != 0 {
-        for step in 3..=8 {
-            let bx = (barrel_cx + dx * step as f32).round() as i32;
-            let by = (barrel_cy + dy * step as f32).round() as i32;
-            fb.fill_rect(bx - 1, by - 1, 2, 2, 0xFFCBD5E1);
+
+    let bob = if !p.on_ground {
+        -1
+    } else if p.vx.abs() > 8.0 {
+        if ((p.anim_t * 13.0) as usize) & 1 == 1 { 1 } else { 0 }
+    } else if (s.time * 1.8).floor() as i32 % 2 == 1 {
+        1
+    } else {
+        0
+    };
+    let recoil = if p.muzzle > 0.0 {
+        (p.muzzle * 20.0).clamp(0.0, 2.0)
+    } else {
+        0.0
+    };
+    let rec_x = (-dx * recoil).round() as i32;
+    let rec_y = (-dy * recoil).round() as i32;
+
+    let ws = sprites.get_weapon(p.weapon, orient);
+    let base_wx = match orient {
+        WeaponOrient::Horiz | WeaponOrient::DiagUp | WeaponOrient::DiagDown => {
+            if p.facing > 0 { px + 5 } else { px + 7 - ws.w as i32 }
         }
-        let tip_x = (barrel_cx + dx * 13.0).round() as i32;
-        let tip_y = (barrel_cy + dy * 13.0).round() as i32;
-        fb.fill_rect_alpha(tip_x, tip_y, 2, 2, 0xFF67E8F9, 0.72);
+        WeaponOrient::Up | WeaponOrient::Down => px + 4 + if p.facing > 0 { 1 } else { -1 },
+    };
+    let base_wy = match orient {
+        WeaponOrient::Horiz | WeaponOrient::DiagDown => py + 7 + bob,
+        WeaponOrient::Up | WeaponOrient::DiagUp => py + 9 - ws.h as i32 + bob,
+        WeaponOrient::Down => py + 8 + bob,
+    };
+    let wx = base_wx + rec_x;
+    let wy = base_wy + rec_y + (squash / 2);
+    let wflip = p.facing < 0 && !matches!(orient, WeaponOrient::Up | WeaponOrient::Down);
+    fb.blit_sprite(ws, wx, wy, wflip, p.weapon_fx_t > 0.30, 0, 1.0);
+
+    // Rapid-Fire Overclock accelerator visual directly on equipped weapon receiver
+    if p.rapid {
+        let pulse = 0.55 + 0.4 * (s.time * 14.0).sin().abs();
+        let ox_mod = wx + ws.w as i32 / 2 - 1;
+        let oy_mod = wy + ws.h as i32 / 2 - 1;
+        fb.fill_rect_alpha(ox_mod, oy_mod, 2, 2, 0xFFFF8AD8, pulse);
+        fb.fill_rect_alpha(ox_mod + p.facing, oy_mod - 1, 1, 1, 0xFFFFFFFF, pulse * 0.8);
+    }
+
+    // Equip / Weapon Switch pickup shimmer effect
+    if p.weapon_fx_t > 0.0 {
+        let t_norm = (p.weapon_fx_t / 0.45).clamp(0.0, 1.0);
+        let col = p.weapon.info().color;
+        let cx_fx = px + p.w as i32 / 2;
+        let cy_fx = py + p.h as i32 / 2;
+        let r_fx = ((1.0 - t_norm) * 14.0 + 4.0).round() as i32;
+        fb.draw_circle_ring_alpha(cx_fx, cy_fx, r_fx, 10, col, t_norm * 0.85);
+        fb.fill_diamond_alpha(wx + ws.w as i32 / 2, wy + ws.h as i32 / 2, 4, 0xFFFFFFFF, t_norm * 0.75);
+    }
+
+    let barrel_cx = p.x + p.w * 0.5 + ox as f32;
+    let barrel_cy = p.y + 8.5 + oy as f32;
+    let reach = match p.weapon {
+        WeaponKind::Pulse => 10.5,
+        WeaponKind::Spread => 11.5,
+        WeaponKind::Laser => 13.5,
+    };
+
+    if p.aim_y != 0 {
+        let tip_x = (barrel_cx + dx * (reach + 3.5)).round() as i32;
+        let tip_y = (barrel_cy + dy * (reach + 3.5)).round() as i32;
+        fb.fill_rect_alpha(tip_x - 1, tip_y - 1, 2, 2, p.weapon.info().color, 0.72);
     }
 
     if p.muzzle > 0.0 {
-        let mx = (barrel_cx + dx * 9.0).round() as i32;
-        let my = (barrel_cy + dy * 9.0).round() as i32;
-        let col = match p.weapon {
-            WeaponKind::Laser => 0xFF4DE2FF,
-            WeaponKind::Spread => 0xFFFF9A3C,
-            WeaponKind::Pulse => 0xFFFFE45C,
-        };
-        let a = (p.muzzle * 25.0).min(1.0);
-        fb.fill_rect_alpha(mx - 1, my - 1, 3, 3, col, a);
-        fb.fill_rect_alpha((mx as f32 + dx * 3.0).round() as i32, (my as f32 + dy * 3.0).round() as i32, 2, 2, col, a);
+        let mx = (barrel_cx + dx * reach).round() as i32;
+        let my = (barrel_cy + dy * reach).round() as i32;
+        let col = p.weapon.info().color;
+        let a = (p.muzzle * 20.0).min(1.0);
+        match p.weapon {
+            WeaponKind::Laser => {
+                fb.draw_line_alpha(mx, my, (mx as f32 + dx * 6.0).round() as i32, (my as f32 + dy * 6.0).round() as i32, 0xFFFFFFFF, a);
+                fb.fill_circle_alpha(mx, my, 3, col, a * 0.85);
+            }
+            WeaponKind::Spread => {
+                fb.fill_rect_alpha(mx - 2, my - 2, 4, 4, col, a);
+                fb.fill_diamond_alpha((mx as f32 + dx * 3.0).round() as i32, (my as f32 + dy * 3.0).round() as i32, 3, 0xFFFFE45C, a * 0.9);
+            }
+            WeaponKind::Pulse => {
+                fb.fill_rect_alpha(mx - 1, my - 1, 3, 3, col, a);
+                fb.fill_rect_alpha((mx as f32 + dx * 3.0).round() as i32, (my as f32 + dy * 3.0).round() as i32, 2, 2, col, a);
+            }
+        }
     }
 
     if p.shield {

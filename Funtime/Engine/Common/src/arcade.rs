@@ -19,6 +19,7 @@ pub enum Hotkey {
     ToggleGfx,
     Restart,
     EjectDisc,
+    CycleWeapon,
 }
 
 /// Static cartridge / disc metadata shown inside the CD Player launcher.

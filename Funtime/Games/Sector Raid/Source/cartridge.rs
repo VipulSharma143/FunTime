@@ -111,6 +111,15 @@ impl ArcadeGame for PixelRaidCartridge {
                 out.eject_to_cd = true;
                 true
             }
+            Hotkey::CycleWeapon => {
+                if self.is_playing() {
+                    self.game.cycle_weapon();
+                    self.flush_events_and_sync(out);
+                    true
+                } else {
+                    false
+                }
+            }
         }
     }
 
@@ -207,6 +216,13 @@ impl ArcadeGame for PixelRaidCartridge {
                 out.audio_events.push(AudioEvent::StopMusic);
                 out.eject_to_cd = true;
                 return true;
+            }
+            UiAction::CycleWeapon => {
+                if self.is_playing() {
+                    self.game.cycle_weapon();
+                } else {
+                    return false;
+                }
             }
             _ => return false,
         }

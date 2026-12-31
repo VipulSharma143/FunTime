@@ -18,7 +18,8 @@ pub const PLAYER_W: f32 = 12.0;
 pub const PLAYER_H: f32 = 16.0;
 
 pub const PLAT_Y: [f32; 5] = [160.0, 128.0, 96.0, 192.0, 64.0];
-pub const SPAWN_FIRST_DELAY: f32 = 1.0;
+pub const SPAWN_FIRST_DELAY: f32 = 1.8;
+pub const PICKUP_LIFETIME_SEC: f32 = 3.0;
 pub const LEVEL_CLEAR_TIME: f32 = 2.2;
 pub const ROWS: usize = 17;
 pub const GROUND_ROW: i32 = 15;
@@ -255,9 +256,14 @@ impl PickupKind {
 }
 
 pub fn spawn_interval(stage: i32) -> f32 {
-    (1.15 - (stage - 1) as f32 * 0.06).max(0.62)
+    (2.55 - (stage - 1).max(0) as f32 * 0.25).max(0.95)
 }
 
 pub fn spawn_cap(stage: i32) -> usize {
-    (6 + ((stage - 1).max(0) / 2) as usize).min(11)
+    (3 + ((stage - 1).max(0) / 2) as usize).min(8)
+}
+
+pub fn active_screen_cap(stage: i32, profile: &funtime_common::DifficultyProfile) -> usize {
+    let base = (4 + ((stage - 1).max(0) / 2) as usize).min(9) as f32;
+    (base * profile.spawn_cap_mul).round().clamp(2.0, 12.0) as usize
 }

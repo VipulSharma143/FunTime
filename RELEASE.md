@@ -12,10 +12,10 @@
 
 1. Bump the version in `CHANGELOG.md` (or run `sync-version.ps1` / `sync-version.sh`):
    ```powershell
-   .\Funtime\scripts\sync-version.ps1 0.0.7 -Notes "Summary of player-facing changes."
+   .\Funtime\scripts\sync-version.ps1 0.0.8 -Notes "Summary of player-facing changes."
    ```
    ```bash
-   bash Funtime/scripts/sync-version.sh 0.0.7 "Summary of player-facing changes."
+   bash Funtime/scripts/sync-version.sh 0.0.8 "Summary of player-facing changes."
    ```
 2. This automatically synchronizes:
    - `Funtime/Cargo.toml` (`[workspace.package].version`)

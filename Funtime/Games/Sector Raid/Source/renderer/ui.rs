@@ -112,6 +112,7 @@ pub fn draw_hud(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, hud: &HudSta
         fb.fill_rect(wx, 24, 46, 11, winfo.color);
         fb.draw_rect_border(wx, 24, 46, 11, 0xFF08060F);
         fb.draw_text_centered(winfo.label, wx + 23, 26, 1, 0xFF08060F);
+        buttons.push(HitButton { x: wx, y: 24, w: 46, h: 11, action: UiAction::CycleWeapon });
         if hud.rapid {
             fb.fill_rect(wx - 40, 24, 38, 11, 0xFFFF8AD8);
             fb.draw_rect_border(wx - 40, 24, 38, 11, 0xFF08060F);

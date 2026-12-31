@@ -92,7 +92,13 @@ impl Game {
         if b.state == BossState::Dying {
             b.telegraph_active = false;
             b.shielded = false;
-            b.timer -= dt;
+            let prof = self.difficulty.profile();
+        let dt_mul = match b.state {
+            BossState::Telegraph | BossState::Special if b.telegraph_active => 1.0 / prof.boss_telegraph_mul.max(0.5),
+            BossState::Move => 1.0 / prof.fire_cooldown_mul.clamp(0.85, 1.35),
+            _ => 1.0,
+        };
+        b.timer -= dt * dt_mul;
             b.y = (b.y + 18.0 * dt).min(floor_y);
             if self.rng.f32() < dt * 32.0 {
                 let bx = b.x + self.rng.f32() * b.w;
@@ -138,7 +144,13 @@ impl Game {
             return;
         }
 
-        b.timer -= dt;
+        let prof = self.difficulty.profile();
+        let dt_mul = match b.state {
+            BossState::Telegraph | BossState::Special if b.telegraph_active => 1.0 / prof.boss_telegraph_mul.max(0.5),
+            BossState::Move => 1.0 / prof.fire_cooldown_mul.clamp(0.85, 1.35),
+            _ => 1.0,
+        };
+        b.timer -= dt * dt_mul;
         match boss_kind {
             BossKind::IronColossus => self.update_boss_colossus(&mut b, dt, p_cx, p_cy, min_x, max_x, floor_y),
             BossKind::GorgonMaw => self.update_boss_gorgon(&mut b, dt, p_cx, p_cy, min_x, max_x, floor_y),

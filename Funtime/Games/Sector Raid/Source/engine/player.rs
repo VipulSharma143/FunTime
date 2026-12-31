@@ -28,6 +28,8 @@ impl Game {
             invuln: 0.0,
             shield: false,
             weapon: WeaponKind::Pulse,
+            unlocked_weapons: 1,
+            weapon_fx_t: 0.0,
             rapid: false,
             fire_cd: 0.0,
             anim_t: 0.0,
@@ -79,6 +81,7 @@ impl Game {
         self.player.invuln = (self.player.invuln - dt).max(0.0);
         self.player.fire_cd = (self.player.fire_cd - dt).max(0.0);
         self.player.muzzle = (self.player.muzzle - dt).max(0.0);
+        self.player.weapon_fx_t = (self.player.weapon_fx_t - dt).max(0.0);
 
         if self.player.dead {
             self.player.dead_t += dt;
@@ -170,12 +173,37 @@ impl Game {
         }
     }
 
+    pub fn cycle_weapon(&mut self) -> bool {
+        if self.player.dead || self.mode != Mode::Playing {
+            return false;
+        }
+        const ORDER: [(WeaponKind, u8); 3] = [
+            (WeaponKind::Pulse, 1),
+            (WeaponKind::Spread, 2),
+            (WeaponKind::Laser, 4),
+        ];
+        let cur_idx = ORDER.iter().position(|&(w, _)| w == self.player.weapon).unwrap_or(0);
+        for off in 1..ORDER.len() {
+            let (cand, bit) = ORDER[(cur_idx + off) % ORDER.len()];
+            if (self.player.unlocked_weapons & bit) != 0 {
+                self.player.weapon = cand;
+                self.player.weapon_fx_t = 0.35;
+                let info = cand.info();
+                self.add_floater(self.player.x + self.player.w * 0.5, self.player.y - 12.0, info.label, info.color);
+                self.audio_events.push(AudioEvent::Pickup);
+                return true;
+            }
+        }
+        false
+    }
+
     fn player_shoot(&mut self) {
         let weapon = self.player.weapon;
         let info = weapon.info();
         let rate = info.rate * if self.player.rapid { 0.55 } else { 1.0 };
         self.player.fire_cd = rate;
-        self.player.muzzle = 0.09;
+        self.player.muzzle = 0.11;
+        self.difficulty.record_shot_fired();
 
         let ax = self.player.aim_x as f32;
         let ay = self.player.aim_y as f32;
@@ -184,10 +212,15 @@ impl Game {
         let dy = ay / len;
         let base_ang = dy.atan2(dx);
 
+        let reach = match weapon {
+            WeaponKind::Pulse => 10.5,
+            WeaponKind::Spread => 11.5,
+            WeaponKind::Laser => 13.5,
+        };
         let cx = self.player.x + self.player.w * 0.5;
-        let cy = self.player.y + 8.0;
-        let mx = cx + dx * 9.0;
-        let my = cy + dy * 9.0;
+        let cy = self.player.y + 8.5;
+        let mx = cx + dx * reach;
+        let my = cy + dy * reach;
         self.audio_events.push(AudioEvent::Shoot(weapon));
 
         match weapon {
@@ -256,22 +289,27 @@ impl Game {
         if self.player.dead || self.player.invuln > 0.0 || self.mode != Mode::Playing {
             return;
         }
+        let _ = by_enemy;
         let shielded = self.player.shield;
-        if by_enemy {
-            self.drop_power_ups();
-        }
         let cx = self.player.x + self.player.w / 2.0;
         let cy = self.player.y + self.player.h / 2.0;
         if shielded {
-            self.player.invuln = 1.1;
+            // Shield absorbs the hit cleanly without stripping the player's equipped weapon!
+            self.player.shield = false;
+            self.player.invuln = 1.25;
             self.shake = self.shake.max(5.0);
             self.flash = self.flash.max(0.25);
             self.burst(cx, cy, 0xFF7CFF9B, 14, 150.0, ParticleShape::Sq);
-            self.audio_events.push(AudioEvent::Hit);
+            self.add_floater(cx, self.player.y - 12.0, "SHIELD BLOCK", 0xFF7CFF9B);
+            self.audio_events.push(AudioEvent::ShieldBlock);
             return;
         }
         self.player.hp -= amount;
-        self.player.invuln = 1.5;
+        self.player.invuln = 1.6;
+        self.difficulty.record_damage_taken(
+            amount.max(1) as u32,
+            (self.player.hp.max(0) as f32 / MAX_HP as f32).clamp(0.0, 1.0),
+        );
         self.player.vx = if cx < from_x { -1.0 } else { 1.0 } * 150.0;
         self.player.vy = -240.0;
         self.player.on_ground = false;
@@ -283,39 +321,6 @@ impl Game {
         if self.player.hp <= 0 {
             self.kill_player(false);
         }
-    }
-
-    fn drop_power_ups(&mut self) {
-        let mut held: Vec<PickupKind> = Vec::new();
-        match self.player.weapon {
-            WeaponKind::Spread => held.push(PickupKind::Spread),
-            WeaponKind::Laser => held.push(PickupKind::Laser),
-            WeaponKind::Pulse => {}
-        }
-        if self.player.rapid {
-            held.push(PickupKind::Rapid);
-        }
-        if self.player.shield {
-            held.push(PickupKind::Shield);
-        }
-        if held.is_empty() {
-            return;
-        }
-        self.player.weapon = WeaponKind::Pulse;
-        self.player.rapid = false;
-        self.player.shield = false;
-        let n = held.len() as f32;
-        for (i, kind) in held.into_iter().enumerate() {
-            self.lost.push(LostPowerUp {
-                x: self.player.x,
-                y: self.player.y,
-                vx: (i as f32 - (n - 1.0) / 2.0) * 90.0 - self.player.facing as f32 * 25.0,
-                vy: -260.0,
-                kind,
-                life: 1.4,
-            });
-        }
-        self.add_floater(self.player.x + self.player.w / 2.0, self.player.y - 14.0, "POWER LOST", 0xFFFF5D6C);
     }
 
     pub(super) fn kill_player(&mut self, pit: bool) {
@@ -335,6 +340,7 @@ impl Game {
             self.player.vx = 0.0;
         }
         self.lives = (self.lives - 1).max(0);
+        self.difficulty.record_player_death();
         self.shake = self.shake.max(10.0);
         self.flash = self.flash.max(0.4);
         if !pit {
@@ -351,6 +357,7 @@ impl Game {
             return;
         }
         if self.lives <= 0 {
+            self.difficulty.record_attempt_failed();
             self.mode = Mode::GameOver;
             self.game_over_t = 1.2;
             self.audio_events.push(AudioEvent::StopMusic);
@@ -369,8 +376,9 @@ impl Game {
             (self.level.spawn.x, self.level.spawn.y)
         };
         let mut fresh = Self::make_player(sx, sy);
-        fresh.invuln = 2.2;
+        fresh.invuln = 2.4;
         fresh.weapon = self.player.weapon;
+        fresh.unlocked_weapons = self.player.unlocked_weapons;
         fresh.rapid = self.player.rapid;
         fresh.shield = self.player.shield;
         fresh.has_cp = self.player.has_cp;
@@ -379,7 +387,7 @@ impl Game {
         self.player = fresh;
         self.bullets.retain(|b| b.friendly);
         self.enemies.retain(|e| !e.hunter);
-        self.spawn_t = SPAWN_FIRST_DELAY;
+        self.spawn_t = SPAWN_FIRST_DELAY * self.difficulty.profile().spawn_interval_mul;
         if let Some(boss) = self.boss.as_mut() {
             if !boss.dead {
                 boss.state = BossState::Move;

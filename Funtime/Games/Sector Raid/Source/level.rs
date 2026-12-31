@@ -82,7 +82,7 @@ const CHUNKS: &[ChunkDef] = &[
         blocks: &[(4, 13, 2, 2, 'x')],
         ents: &[(EncounterSlot::FastRush, 2, 15), (EncounterSlot::FastRush, 9, 15), (EncounterSlot::FrontPatrol, 8, 10)],
         cp: None,
-        min_stage: 1,
+        min_stage: 2,
         weight: 1.1,
     },
     ChunkDef {
@@ -91,10 +91,10 @@ const CHUNKS: &[ChunkDef] = &[
         ground: "############",
         plats: &[(3, 1, 4), (0, 4, 4), (1, 7, 4)],
         blocks: &[],
-        ents: &[(EncounterSlot::FrontPatrol, 5, 10), (EncounterSlot::FastRush, 9, 15)],
+        ents: &[(EncounterSlot::FrontPatrol, 6, 10)],
         cp: None,
         min_stage: 1,
-        weight: 1.0,
+        weight: 1.1,
     },
     ChunkDef {
         id: "gapSmall",
@@ -373,10 +373,18 @@ fn is_gap_chunk(id: &str) -> bool {
     )
 }
 
+pub fn expected_stage_time(stage: i32) -> f32 {
+    42.0 + (stage - 1).max(0) as f32 * 8.0 + if has_boss(stage) { 18.0 } else { 0.0 }
+}
+
 pub fn generate_level(stage: i32, seed: u32) -> LevelData {
     let mut rng = Mulberry32::new(seed.wrapping_add((stage as u32).wrapping_mul(7919)));
     let boss_stage = has_boss(stage);
-    let base_target = (310 + (stage - 1) * 20).min(420) as usize;
+    let base_target = if stage <= 1 {
+        240usize
+    } else {
+        (310 + (stage - 1) * 20).min(420) as usize
+    };
     let target_cols = base_target - if boss_stage { 36 } else { 0 };
 
     let mut plan: Vec<&'static ChunkDef> = Vec::new();
@@ -388,6 +396,12 @@ pub fn generate_level(stage: i32, seed: u32) -> LevelData {
     used += start_chunk.w;
     plan.push(flat_chunk);
     used += flat_chunk.w;
+    if stage == 1 {
+        // Guarantee an early weapon/power-up pod and clean runway in Level 1
+        let pods_chunk = find_chunk("pods");
+        plan.push(pods_chunk);
+        used += pods_chunk.w;
+    }
 
     let pool: Vec<&'static ChunkDef> = CHUNKS
         .iter()

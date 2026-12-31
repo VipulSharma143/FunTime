@@ -1,7 +1,7 @@
 use crate::assets::*;
 use crate::config::*;
 use crate::types::*;
-use funtime_common::{AudioEvent, StepOutcome};
+use funtime_common::{AudioEvent, DifficultyProfile, DifficultyTier, StepOutcome};
 use funtime_utilities::{FastRng, VIEW_H_F, VIEW_W_F};
 
 use super::game::AstroViperCartridge;
@@ -10,28 +10,33 @@ pub(super) struct EnemyUpdateContext {
     pub px: f32,
     pub py: f32,
     pub wave: i32,
+    pub prof: DifficultyProfile,
     pub threatened_pts: [Option<(f32, f32)>; 4],
 }
 
 pub(super) fn spawn_wave_entities(
     wave: i32,
+    prof: &DifficultyProfile,
     next_id: &mut u32,
     rng: &mut FastRng,
     enemies: &mut Vec<SpaceEnemy>,
+    pending_out: &mut Vec<SpaceEnemy>,
     boss_out: &mut Option<SpaceBoss>,
     out: &mut StepOutcome,
 ) {
     enemies.clear();
+    pending_out.clear();
     *boss_out = None;
 
     if let Some(bk) = SpaceBossKind::for_wave(wave) {
         let (bw, bh) = bk.size();
-        let max_hp = match bk {
+        let base_hp = match bk {
             SpaceBossKind::Dreadnought => 56 + wave * 6,
             SpaceBossKind::LeviathanHydra => 68 + wave * 7,
             SpaceBossKind::AstralOvermind => 62 + wave * 6,
             SpaceBossKind::ValkyriePrime => 58 + wave * 6,
         };
+        let max_hp = ((base_hp as f32) * prof.boss_hp_mul).round().max(24.0) as i32;
         *boss_out = Some(SpaceBoss {
             kind: bk,
             x: VIEW_W_F * 0.5 - bw * 0.5,
@@ -62,16 +67,24 @@ pub(super) fn spawn_wave_entities(
         return;
     }
 
-    // Tailored enemy rosters per wave!
+    // Tailored enemy rosters per wave! Wave 1 starts genuinely approachable and scales gently.
     let squad: Vec<(SpaceEnemyKind, f32, f32)> = match wave {
         1 => {
-            // Sector Orion: XenoScout swoopers + agile BioMite flankers
+            let scout_count = if prof.tier <= DifficultyTier::Easy { 5 } else { 6 };
+            let mite_count = if prof.tier == DifficultyTier::Beginner {
+                1
+            } else if prof.tier == DifficultyTier::Easy {
+                2
+            } else {
+                3
+            };
             let mut v = Vec::new();
-            for c in 0..7 {
-                v.push((SpaceEnemyKind::XenoScout, 72.0 + c as f32 * 54.0, 44.0 + (c % 2) as f32 * 18.0));
+            let spacing = (320.0 / (scout_count as f32 - 1.0).max(1.0)).min(64.0);
+            for c in 0..scout_count {
+                v.push((SpaceEnemyKind::XenoScout, 80.0 + c as f32 * spacing, 44.0 + (c % 2) as f32 * 16.0));
             }
-            for c in 0..4 {
-                v.push((SpaceEnemyKind::BioMite, 110.0 + c as f32 * 84.0, 82.0));
+            for c in 0..mite_count {
+                v.push((SpaceEnemyKind::BioMite, 120.0 + c as f32 * 96.0, 74.0));
             }
             v
         }
@@ -171,9 +184,21 @@ pub(super) fn spawn_wave_entities(
         }
     };
 
+    let active_cap = active_wave_cap(wave, prof);
     for (idx, (kind, x, y)) in squad.into_iter().enumerate() {
-        enemies.push(make_space_enemy(kind, x, y, idx, wave, next_id, rng));
+        let mut e = make_space_enemy(kind, x, y, idx, wave, prof, next_id, rng);
+        if enemies.len() < active_cap {
+            enemies.push(e);
+        } else {
+            e.fire_cd += 0.6;
+            pending_out.push(e);
+        }
     }
+}
+
+pub(super) fn active_wave_cap(wave: i32, prof: &DifficultyProfile) -> usize {
+    let base = (5 + ((wave - 1).max(0) / 2) as usize).min(11) as f32;
+    (base * prof.spawn_cap_mul).round().clamp(3.0, 14.0) as usize
 }
 
 pub(super) fn make_space_enemy(
@@ -182,12 +207,13 @@ pub(super) fn make_space_enemy(
     y: f32,
     idx: usize,
     wave: i32,
+    prof: &DifficultyProfile,
     next_id: &mut u32,
     rng: &mut FastRng,
 ) -> SpaceEnemy {
     let spec = kind.spec();
     let hp_bonus = if wave >= 7 && spec.hp >= 3 { 1 } else { 0 };
-    let max_hp = spec.hp + hp_bonus;
+    let max_hp = (((spec.hp + hp_bonus) as f32) * prof.enemy_hp_mul).round().max(1.0) as i32;
     let id = *next_id;
     *next_id += 1;
     let dir = if idx % 2 == 0 { 1.0 } else { -1.0 };
@@ -198,15 +224,15 @@ pub(super) fn make_space_enemy(
         y,
         home_x: x,
         base_y: y,
-        vx: dir * (40.0 + (wave as f32 * 3.0).min(24.0)),
+        vx: dir * (36.0 + (wave as f32 * 2.5).min(24.0)) * prof.move_speed_mul,
         vy: 0.0,
         hp: max_hp,
         max_hp,
         t: idx as f32 * 0.55 + rng.f32() * 0.8,
         state_t: 0.0,
         anim_state: SpaceAnimState::Move,
-        ai_cd: 0.6 + rng.f32() * 1.4,
-        fire_cd: 0.9 + rng.f32() * 1.8,
+        ai_cd: (0.7 + rng.f32() * 1.4) / prof.special_aggression.max(0.3),
+        fire_cd: (1.2 + (idx as f32 * 0.28).min(2.2) + rng.f32() * 1.5) * prof.fire_cooldown_mul,
         hit_flash: 0.0,
         dead: false,
         dead_t: 0.0,
@@ -220,18 +246,38 @@ pub(super) fn make_space_enemy(
 
 impl AstroViperCartridge {
     pub(super) fn update_enemies(&mut self, dt: f32, out: &mut StepOutcome) {
+        let prof = self.difficulty.profile();
+        let active_cap = active_wave_cap(self.wave, &prof);
+        if !prof.breather_active && !self.pending_spawns.is_empty() {
+            let alive = self.enemies.iter().filter(|e| !e.dead).count();
+            if alive < active_cap {
+                let next_e = self.pending_spawns.remove(0);
+                self.enemies.push(next_e);
+            }
+        }
+
+        let current_attackers = self
+            .enemies
+            .iter()
+            .filter(|e| !e.dead && matches!(e.anim_state, SpaceAnimState::Windup | SpaceAnimState::Attack))
+            .count();
+        let mut attacker_budget = prof.max_simultaneous_attackers.saturating_sub(current_attackers);
+
         let mut threats: [Option<(f32, f32)>; 4] = [None; 4];
         let mut ti = 0usize;
-        for b in &self.bolts {
-            if b.friendly && ti < 4 {
-                threats[ti] = Some((b.x, b.y));
-                ti += 1;
+        if prof.special_aggression >= 0.45 {
+            for b in &self.bolts {
+                if b.friendly && ti < 4 {
+                    threats[ti] = Some((b.x, b.y));
+                    ti += 1;
+                }
             }
         }
         let ctx = EnemyUpdateContext {
             px: self.px,
             py: self.py,
             wave: self.wave,
+            prof,
             threatened_pts: threats,
         };
 
@@ -251,9 +297,25 @@ impl AstroViperCartridge {
             e.t += dt;
             e.state_t += dt;
             e.hit_flash = (e.hit_flash - dt).max(0.0);
-            e.ai_cd = (e.ai_cd - dt).max(0.0);
-            e.fire_cd -= dt;
+            e.ai_cd = (e.ai_cd - dt * ctx.prof.special_aggression).max(0.0);
+            e.fire_cd -= dt / ctx.prof.fire_cooldown_mul.max(0.5);
 
+            if ctx.prof.breather_active && e.fire_cd <= 0.2 {
+                e.fire_cd = 0.7;
+            }
+            let prev_state = e.anim_state;
+            if attacker_budget == 0
+                && !matches!(prev_state, SpaceAnimState::Windup | SpaceAnimState::Attack)
+            {
+                if e.fire_cd <= 0.05 {
+                    e.fire_cd = 0.30;
+                }
+                if e.ai_cd <= 0.05 {
+                    e.ai_cd = 0.30;
+                }
+            }
+
+            let bolt_before = spawned_bolts.len();
             match e.kind {
                 SpaceEnemyKind::XenoScout => {
                     // Swooping figure-8 alien flyers that dive periodically
@@ -267,7 +329,7 @@ impl AstroViperCartridge {
                             vx: ((ctx.px - e.x) * 0.22).clamp(-40.0, 40.0),
                             vy: 148.0 + ctx.wave as f32 * 6.0,
                             w: 3.0, h: 7.0, friendly: false, pierce: false,
-                            kind: BoltKind::EnemyDart, color: BOLT_ENEMY, life: 3.2, t: 0.0,
+                            kind: BoltKind::EnemyDart, color: BOLT_ENEMY, life: 3.2, t: 0.0, grazed: false,
                         });
                         audio_to_add.push(AudioEvent::EnemyShoot);
                     }
@@ -301,7 +363,7 @@ impl AstroViperCartridge {
                                 spawned_bolts.push(SpaceBolt {
                                     x: e.x, y: e.y + 8.0, vx, vy: 138.0,
                                     w: 4.0, h: 6.0, friendly: false, pierce: false,
-                                    kind: BoltKind::EnemyAimed, color: 0xFFC084FC, life: 3.5, t: 0.0,
+                                    kind: BoltKind::EnemyAimed, color: 0xFFC084FC, life: 3.5, t: 0.0, grazed: false,
                                 });
                             }
                             audio_to_add.push(AudioEvent::EnemyShoot);
@@ -323,7 +385,7 @@ impl AstroViperCartridge {
                                 x: e.x, y: e.y,
                                 vx: a.cos() * 92.0, vy: a.sin() * 92.0,
                                 w: 4.0, h: 4.0, friendly: false, pierce: false,
-                                kind: BoltKind::EnemyAcid, color: 0xFF38BDF8, life: 3.0, t: 0.0,
+                                kind: BoltKind::EnemyAcid, color: 0xFF38BDF8, life: 3.0, t: 0.0, grazed: false,
                             });
                         }
                         audio_to_add.push(AudioEvent::EnemyShoot);
@@ -394,7 +456,7 @@ impl AstroViperCartridge {
                                 x: e.x, y: e.y + 6.0,
                                 vx: (dx / len) * 210.0, vy: (dy / len) * 210.0,
                                 w: 5.0, h: 8.0, friendly: false, pierce: false,
-                                kind: BoltKind::EnemyBeam, color: 0xFFF43F5E, life: 2.6, t: 0.0,
+                                kind: BoltKind::EnemyBeam, color: 0xFFF43F5E, life: 2.6, t: 0.0, grazed: false,
                             });
                             audio_to_add.push(AudioEvent::BeamFire);
                         }
@@ -426,7 +488,7 @@ impl AstroViperCartridge {
                             spawned_bolts.push(SpaceBolt {
                                 x: e.x, y: e.y + 8.0, vx, vy: 118.0,
                                 w: 4.0, h: 4.0, friendly: false, pierce: false,
-                                kind: BoltKind::EnemyAcid, color: 0xFF84CC16, life: 3.2, t: 0.0,
+                                kind: BoltKind::EnemyAcid, color: 0xFF84CC16, life: 3.2, t: 0.0, grazed: false,
                             });
                         }
                         audio_to_add.push(AudioEvent::EnemyShoot);
@@ -470,7 +532,7 @@ impl AstroViperCartridge {
                                     vx: ((ctx.px - e.x) * 0.3).clamp(-55.0, 55.0),
                                     vy: 175.0,
                                     w: 3.0, h: 7.0, friendly: false, pierce: false,
-                                    kind: BoltKind::EnemyDart, color: 0xFFFF4FA3, life: 2.8, t: 0.0,
+                                    kind: BoltKind::EnemyDart, color: 0xFFFF4FA3, life: 2.8, t: 0.0, grazed: false,
                                 });
                             }
                             audio_to_add.push(AudioEvent::EnemyShoot);
@@ -489,7 +551,7 @@ impl AstroViperCartridge {
                         spawned_bolts.push(SpaceBolt {
                             x: e.x, y: e.y + 8.0, vx: 0.0, vy: 155.0,
                             w: 4.0, h: 7.0, friendly: false, pierce: false,
-                            kind: BoltKind::EnemyDart, color: 0xFF67E8F9, life: 3.0, t: 0.0,
+                            kind: BoltKind::EnemyDart, color: 0xFF67E8F9, life: 3.0, t: 0.0, grazed: false,
                         });
                         audio_to_add.push(AudioEvent::EnemyShoot);
                     }
@@ -515,7 +577,7 @@ impl AstroViperCartridge {
                                 x: e.x, y: e.y + 8.0,
                                 vx: (dx / len) * 245.0, vy: (dy / len) * 245.0,
                                 w: 4.0, h: 10.0, friendly: false, pierce: false,
-                                kind: BoltKind::EnemyBeam, color: 0xFFFFB347, life: 2.2, t: 0.0,
+                                kind: BoltKind::EnemyBeam, color: 0xFFFFB347, life: 2.2, t: 0.0, grazed: false,
                             });
                             audio_to_add.push(AudioEvent::BeamFire);
                         }
@@ -531,14 +593,24 @@ impl AstroViperCartridge {
                     }
                 }
             }
+            if !matches!(prev_state, SpaceAnimState::Windup | SpaceAnimState::Attack)
+                && (matches!(e.anim_state, SpaceAnimState::Windup | SpaceAnimState::Attack)
+                    || spawned_bolts.len() > bolt_before)
+            {
+                attacker_budget = attacker_budget.saturating_sub(1);
+            }
         }
 
-        for b in spawned_bolts {
+        let spd_mul = ctx.prof.projectile_speed_mul;
+        for mut b in spawned_bolts {
+            b.vx *= spd_mul;
+            b.vy *= spd_mul;
+            b.grazed = false;
             self.bolts.push(b);
         }
         for (idx, (kind, ax, ay)) in spawned_adds.into_iter().enumerate() {
-            if self.enemies.len() < 26 {
-                let add = make_space_enemy(kind, ax, ay, idx, self.wave, &mut self.next_id, &mut self.rng);
+            if self.enemies.len() < active_cap.max(12) {
+                let add = make_space_enemy(kind, ax, ay, idx, self.wave, &ctx.prof, &mut self.next_id, &mut self.rng);
                 self.enemies.push(add);
             }
         }

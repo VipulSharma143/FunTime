@@ -1,5 +1,15 @@
-pub use funtime_common::{icon_glyph, HERO_FACE_ICON};
+pub use funtime_common::{icon_glyph, WeaponKind, HERO_FACE_ICON};
 pub use funtime_utilities::SpritePixels;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(usize)]
+pub enum WeaponOrient {
+    Horiz = 0,
+    DiagUp = 1,
+    Up = 2,
+    DiagDown = 3,
+    Down = 4,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
@@ -172,6 +182,12 @@ const HERO_HEAD: &[&str] = &[
     "..kksssskk..",
     "....kssk....",
     "..kwwwwwwk..",
+];
+
+const WEAPON_PAL: &[(char, &str)] = &[
+    ('k', "#110d1b"), ('s', "#f6b183"), ('d', "#334155"), ('m', "#64748b"),
+    ('l', "#cbd5e1"), ('y', "#ffe45c"), ('o', "#ff9a3c"), ('a', "#ffd166"),
+    ('c', "#4de2ff"), ('w', "#e8fdff"),
 ];
 
 fn grid_rect(g: &mut [Vec<u8>], w: i32, h: i32, x: i32, y: i32, rw: i32, rh: i32, c: u8) {
@@ -425,6 +441,7 @@ fn bake_sprite(rows: &[String], pal: &[(char, &str)]) -> SpritePixels {
 /// Pre-baked sprite table indexed directly by `SpriteId` for O(1), zero-allocation rendering.
 pub struct SpriteBank {
     slots: Vec<SpritePixels>,
+    weapons: Vec<SpritePixels>,
 }
 
 impl SpriteBank {
@@ -1034,12 +1051,131 @@ impl SpriteBank {
         slots.push(bake_sprite(&boss_commander_dash, BOSS_COMMANDER_PAL));
 
         debug_assert_eq!(slots.len(), SpriteId::COUNT);
-        Self { slots }
+
+        // Held weapon sprites (3 WeaponKind x 5 WeaponOrient = 15 pre-baked pixel sprites)
+        let flip_v = |rows: &[String]| -> Vec<String> { rows.iter().rev().cloned().collect() };
+        let pulse_horiz = svec(&[
+            "..kkkkk...",
+            "kkmlllykkk",
+            "ksmddddyyk",
+            "kskkmmkkk.",
+            ".kk.......",
+        ]);
+        let pulse_diag_up = svec(&[
+            "......kk",
+            ".....kyk",
+            "....kdmk",
+            "...kdyk.",
+            "..kmmk..",
+            ".ksdk...",
+            "ksk.....",
+            ".kk.....",
+        ]);
+        let pulse_up = svec(&[
+            ".kkk.",
+            ".kyk.",
+            ".kdk.",
+            "kmymk",
+            "kmdmk",
+            "kmdmk",
+            ".kdk.",
+            "kssmk",
+            "kssk.",
+            ".kkk.",
+        ]);
+        let spread_horiz = svec(&[
+            "..kkkkkkk..",
+            "kkmooooookk",
+            "ksmaaaaaook",
+            "ksmddoooook",
+            "kskkmmmkkk.",
+            ".kk........",
+        ]);
+        let spread_diag_up = svec(&[
+            "......kkk",
+            ".....kook",
+            "....kooak",
+            "...koaook",
+            "..kdaook.",
+            ".ksmaak..",
+            "kssmmk...",
+            "kskkk....",
+            ".kk......",
+        ]);
+        let spread_up = svec(&[
+            ".kkkk.",
+            "koooak",
+            "kaoaok",
+            "kooaok",
+            "kddddk",
+            "kmmmmk",
+            "ksmmsk",
+            "ksssk.",
+            ".kkkk.",
+        ]);
+        let laser_horiz = svec(&[
+            "..kkkkkkkkkkk",
+            "kkmwcccccccwk",
+            "ksmddddccccwk",
+            "kskkmmkkkkkkk",
+            ".kk..........",
+        ]);
+        let laser_diag_up = svec(&[
+            "........kk",
+            ".......kwk",
+            "......kcck",
+            ".....kcwck",
+            "....kccdk.",
+            "...kccdk..",
+            "..kmmmk...",
+            ".kssdk....",
+            "kssk......",
+            ".kkk......",
+        ]);
+        let laser_up = svec(&[
+            ".kkk.",
+            ".kwk.",
+            ".kck.",
+            ".kck.",
+            "kcwck",
+            "kcwck",
+            "kccck",
+            "kmddk",
+            "kmmmk",
+            "kssmk",
+            "kssk.",
+            ".kkk.",
+        ]);
+
+        let mut weapons = Vec::with_capacity(15);
+        for (h, du, u) in [
+            (&pulse_horiz, &pulse_diag_up, &pulse_up),
+            (&spread_horiz, &spread_diag_up, &spread_up),
+            (&laser_horiz, &laser_diag_up, &laser_up),
+        ] {
+            weapons.push(bake_sprite(h, WEAPON_PAL));
+            weapons.push(bake_sprite(du, WEAPON_PAL));
+            weapons.push(bake_sprite(u, WEAPON_PAL));
+            weapons.push(bake_sprite(&flip_v(du), WEAPON_PAL));
+            weapons.push(bake_sprite(&flip_v(u), WEAPON_PAL));
+        }
+
+        Self { slots, weapons }
     }
 
     #[inline]
     pub fn get(&self, id: SpriteId) -> &SpritePixels {
         &self.slots[id as usize]
+    }
+
+    #[inline]
+    pub fn get_weapon(&self, weapon: WeaponKind, orient: WeaponOrient) -> &SpritePixels {
+        let w_idx = match weapon {
+            WeaponKind::Pulse => 0,
+            WeaponKind::Spread => 1,
+            WeaponKind::Laser => 2,
+        };
+        &self.weapons[w_idx * 5 + orient as usize]
     }
 }
 

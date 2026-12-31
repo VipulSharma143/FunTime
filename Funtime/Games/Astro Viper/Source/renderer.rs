@@ -91,16 +91,23 @@ impl AstroViperCartridge {
             );
         }
 
-        // Render Pickups
+        // Render Pickups (clear beacon + blink warning + 3s expiration bar)
         for p in &self.pickups {
             let bob = ((self.time * 6.0 + p.t * 4.0).sin() * 2.0).round() as i32;
             let px = p.x.round() as i32 + sx_off;
             let py = p.y.round() as i32 + bob + sy_off;
             let col = p.kind.color();
-            fb.fill_circle_alpha(px, py, 8, col, 0.32);
-            fb.fill_rect(px - 5, py - 5, 10, 10, 0xFF0B0816);
-            fb.draw_rect_border(px - 5, py - 5, 10, 10, col);
-            fb.draw_bitmap_icon(icon_glyph(p.kind.icon()), px - 2, py - 2, 1, col);
+            let blink_hide = p.life < 0.9 && ((p.t * 16.0) as i32 & 1 == 0);
+            fb.fill_circle_alpha(px, py, 8, col, if blink_hide { 0.14 } else { 0.34 });
+            if !blink_hide {
+                fb.fill_rect(px - 5, py - 5, 10, 10, 0xFF0B0816);
+                fb.draw_rect_border(px - 5, py - 5, 10, 10, col);
+                fb.draw_bitmap_icon(icon_glyph(p.kind.icon()), px - 2, py - 2, 1, col);
+            }
+            let frac = (p.life / p.max_life.max(0.01)).clamp(0.0, 1.0);
+            let bw = (10.0 * frac).round().max(1.0) as i32;
+            fb.fill_rect(px - 5, py + 7, 10, 2, 0xFF0B0816);
+            fb.fill_rect(px - 5, py + 7, bw, 1, col);
         }
 
         // Render Enemies + Telegraphs + Death animations
@@ -273,9 +280,54 @@ impl AstroViperCartridge {
                 let px = self.px.round() as i32 - spr.w as i32 / 2 + sx_off;
                 let py = self.py.round() as i32 - spr.h as i32 / 2 + sy_off;
                 if self.overdrive_t > 0.0 {
-                    fb.fill_circle_alpha(self.px as i32 + sx_off, self.py as i32 + sy_off, 12, 0xFFFFE45C, 0.24);
+                    fb.fill_circle_alpha(self.px as i32 + sx_off, self.py as i32 + sy_off, 13, 0xFFFFE45C, 0.28);
+                    // Overdrive side thruster flares
+                    let flame_od = 3 + ((self.time * 32.0) as i32 % 3);
+                    fb.fill_rect_alpha(self.px as i32 - 7 + sx_off, self.py as i32 + 5 + sy_off, 2, flame_od, 0xFFFFE45C, 0.9);
+                    fb.fill_rect_alpha(self.px as i32 + 5 + sx_off, self.py as i32 + 5 + sy_off, 2, flame_od, 0xFFFFE45C, 0.9);
                 }
-                fb.blit_sprite(spr, px, py, false, false, 0, 1.0);
+                fb.blit_sprite(spr, px, py, false, self.weapon_fx_t > 0.30, 0, 1.0);
+
+                // Equipped wing/nose weapon pod attachment with recoil animation & muzzle flash
+                let recoil = if self.muzzle_t > 0.0 { (self.muzzle_t * 16.0).round() as i32 } else { 0 };
+                let mount_id = match self.weapon {
+                    SpaceWeapon::Pulse => SpaceSpriteId::MountPulse,
+                    SpaceWeapon::Twin => SpaceSpriteId::MountTwin,
+                    SpaceWeapon::Spread => SpaceSpriteId::MountSpread,
+                };
+                let mount = self.sprites.get(mount_id);
+                let mx = self.px.round() as i32 - mount.w as i32 / 2 + sx_off;
+                let my = self.py.round() as i32 - 8 + recoil + sy_off;
+                fb.blit_sprite(mount, mx, my, false, self.weapon_fx_t > 0.30, 0, 1.0);
+
+                if self.weapon_fx_t > 0.0 {
+                    let norm = (self.weapon_fx_t / 0.45).clamp(0.0, 1.0);
+                    let wcol = match self.weapon {
+                        SpaceWeapon::Twin => BOLT_TWIN,
+                        SpaceWeapon::Spread => BOLT_SPREAD,
+                        SpaceWeapon::Pulse => BOLT_NORMAL,
+                    };
+                    fb.draw_circle_ring_alpha(self.px as i32 + sx_off, self.py as i32 + sy_off, ((1.0 - norm) * 14.0 + 4.0) as i32, 10, wcol, norm * 0.85);
+                }
+
+                if self.muzzle_t > 0.0 {
+                    let ma = (self.muzzle_t * 16.0).clamp(0.0, 1.0);
+                    match self.weapon {
+                        SpaceWeapon::Pulse => {
+                            fb.fill_circle_alpha(self.px as i32 + sx_off, self.py as i32 - 10 + sy_off, 3, BOLT_NORMAL, ma);
+                        }
+                        SpaceWeapon::Twin => {
+                            fb.fill_circle_alpha(self.px as i32 - 6 + sx_off, self.py as i32 - 9 + sy_off, 3, BOLT_TWIN, ma);
+                            fb.fill_circle_alpha(self.px as i32 + 6 + sx_off, self.py as i32 - 9 + sy_off, 3, BOLT_TWIN, ma);
+                        }
+                        SpaceWeapon::Spread => {
+                            for ox in [-7, 0, 7] {
+                                fb.fill_circle_alpha(self.px as i32 + ox + sx_off, self.py as i32 - 8 + sy_off, 3, BOLT_SPREAD, ma);
+                            }
+                        }
+                    }
+                }
+
                 let flame_h = 3 + ((self.time * 28.0) as i32 % 3);
                 fb.fill_rect_alpha(self.px as i32 - 2 + sx_off, self.py as i32 + 6 + sy_off, 4, flame_h, 0xFFFF9A3C, 0.9);
             }
@@ -332,13 +384,16 @@ impl AstroViperCartridge {
             fb.draw_bitmap_icon(icon_glyph("heart"), 234 + i * 10, 7, 1, col);
         }
 
-        // Active Weapon / Overdrive tag
+        // Active Weapon / Overdrive tag (clickable to switch among unlocked weapons)
         let w_label = match self.weapon {
             SpaceWeapon::Twin => ("TWIN", BOLT_TWIN),
             SpaceWeapon::Spread => ("SPREAD", BOLT_SPREAD),
             SpaceWeapon::Pulse => ("PULSE", BOLT_NORMAL),
         };
-        fb.draw_text(w_label.0, 294, 7, 1, w_label.1);
+        fb.fill_rect(291, 5, 39, 11, 0xFF141830);
+        fb.draw_rect_border(291, 5, 39, 11, w_label.1);
+        fb.draw_text_centered(w_label.0, 310, 7, 1, w_label.1);
+        buttons.push(HitButton { x: 291, y: 5, w: 39, h: 11, action: UiAction::CycleWeapon });
         if self.overdrive_t > 0.0 {
             fb.draw_text("OD!", 336, 7, 1, 0xFFFFE45C);
         }

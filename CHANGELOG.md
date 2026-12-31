@@ -2,6 +2,19 @@
 
 All notable player-facing updates to **Funtime** are documented in this file.
 
+## [0.0.8] - 2026-12-31
+### Added
+- **Shared Adaptive Difficulty Engine (`Funtime/Engine`):** Introduced a reusable performance-aware difficulty manager with 6 smooth internal tiers (**Beginner**, **Easy**, **Normal**, **Challenging**, **Hard**, **Expert**) shared across both **Sector Raid** and **Astro Viper**.
+- **Multi-Factor Player Performance Tracking:** Continuously monitors deaths, consecutive failures, stage/wave completion speed, remaining HP, damage received/dealt, shot accuracy, enemies defeated, and evaded attacks over cooldown-gated rolling windows without sudden spikes.
+- **Held Weapon Sprites & Attack Visuals:** Replaced bare-hand visuals in **Sector Raid** with 15 pre-baked 8-way directional weapon sprites (`Pulse`, `Spread`, `Laser`), matching recoil kickback, barrel-aligned muzzle flashes, Rapid Overclock core glow, and weapon-switch shimmer; added wing/nose weapon pods (`Pulse`, `Twin`, `Spread`) and thruster/muzzle animations to **Astro Viper**.
+- **Instant Weapon Switching:** Unlock and equip weapons immediately on pickup, or cycle unlocked weapons mid-fight via `E` or clicking the HUD weapon badge cleanly in both games.
+
+### Improved
+- **Approachable Level 1 & Controlled Enemy Spawning:** Lowered Stage 1 / Wave 1 initial enemy density, enforced total active enemy caps and simultaneous attacker budgets, and eliminated early rear-ambush spawns so beginners aren't surrounded from every angle while skilled players gradually earn tougher combinations.
+- **Struggle & Repeated-Death Recovery:** Automatically eases enemy spawn pressure, attack cadence, projectile speed, and boss telegraph windows while granting post-respawn and post-retry breathing room so struggling players can learn and progress.
+- **Defeated-Enemy Power-Up Drops & 3-Second Pickups:** Regular defeated enemies and heavy foes now reliably drop power-ups onto the field with notice effects, an exact 3-second collection window, blink/timer countdown feedback, and strict single-collection handling.
+- **Performance & Bug Fixes:** Kept weapon sprites pre-baked at startup (zero per-frame allocations), updated shields so absorbed hits preserve equipped weapons, clamped dropped pickups safely inside playable bounds, and confirmed `v0.0.8` inside the CLI and in-game **NOTES** changelog viewer.
+
 ## [0.0.7] - 2026-12-31
 ### Added
 - **Complete Enemy Overhaul Across Both Games:** Replaced repetitive enemies with distinct creature rosters spanning **Monsters**, **Aliens**, **Humanoids**, **Mechanical**, and **Mutated** categories:

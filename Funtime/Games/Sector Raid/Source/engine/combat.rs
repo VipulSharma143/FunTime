@@ -39,7 +39,9 @@ impl Game {
             pierce,
             hits: Vec::new(),
             t: 0.0,
+            grav:
             grav,
+            grazed: false,
         });
     }
 
@@ -58,6 +60,7 @@ impl Game {
         let mut orb_puffs: Vec<(f32, f32, u32)> = Vec::new();
         let mut enemy_puffs: Vec<(f32, f32, u32, usize)> = Vec::new();
         let mut hurt_player_hit: Option<(i32, f32)> = None;
+        let mut dodged_count = 0u32;
         let mut enemy_hits: Vec<(usize, f32, f32, bool)> = Vec::new();
         let mut boss_hit_dmg = 0.0f32;
         let mut boss_blocked = false;
@@ -132,6 +135,15 @@ impl Game {
                     hurt_player_hit = Some((b.dmg as i32, b.x + b.w / 2.0));
                     enemy_puffs.push((b.x + b.w / 2.0, b.y + b.h / 2.0, b.color, 4));
                     b.life = 0.0;
+                } else if !p_dead && !b.grazed {
+                    let bcx = b.x + b.w * 0.5;
+                    let bcy = b.y + b.h * 0.5;
+                    let pcx = px + pw * 0.5;
+                    let pcy = py + ph * 0.5;
+                    if (bcx - pcx).abs() < 26.0 && (bcy - pcy).abs() < 26.0 {
+                        b.grazed = true;
+                        dodged_count += 1;
+                    }
                 }
                 continue;
             }
@@ -190,10 +202,14 @@ impl Game {
         for (x, y, col, cnt) in enemy_puffs {
             self.puff(x, y, col, cnt);
         }
+        for _ in 0..dodged_count {
+            self.difficulty.record_attack_dodged();
+        }
         if let Some((dmg, from_x)) = hurt_player_hit {
             self.hurt_player(dmg, from_x, true);
         }
         for (ei, dmg, bvx, piercing) in enemy_hits {
+            self.difficulty.record_shot_hit(dmg);
             self.damage_enemy_by_idx(ei, dmg, bvx, piercing);
         }
         if boss_blocked {
@@ -203,6 +219,7 @@ impl Game {
             self.audio_events.push(AudioEvent::ShieldBlock);
         }
         if boss_hit_dmg > 0.0 {
+            self.difficulty.record_shot_hit(boss_hit_dmg);
             for (x, y) in boss_hit_puffs {
                 self.puff(x, y, 0xFFFFE45C, 4);
             }
@@ -221,6 +238,7 @@ impl Game {
                 }
             }
             if boss_killed {
+                self.difficulty.record_enemy_defeated();
                 self.audio_events.push(AudioEvent::StopMusic);
                 self.flash = 0.5;
                 self.shake = 10.0;
@@ -231,26 +249,49 @@ impl Game {
 
     pub(super) fn update_pickups(&mut self, dt: f32) {
         let mut collected: Vec<PickupKind> = Vec::new();
+        let min_x = if self.arena_locked && self.arena_x >= 0.0 {
+            self.arena_x + 10.0
+        } else {
+            10.0
+        };
+        let max_x = (self.level.width - 22.0).max(min_x + 10.0);
+
         for k in &mut self.pickups {
+            if k.collected || k.life <= 0.0 {
+                continue;
+            }
             k.t += dt;
+            k.life -= dt;
             if !k.on_ground {
                 k.vy = (k.vy + GRAVITY * dt).min(MAX_FALL);
-                k.vx = approach(k.vx, 0.0, 90.0 * dt);
+                k.vx = approach(k.vx, 0.0, 95.0 * dt);
                 let r = move_body_raw(&self.level, &mut k.x, &mut k.y, k.w, k.h, &mut k.vx, &mut k.vy, &mut k.on_ground, dt, true, false);
+                k.x = k.x.clamp(min_x, max_x);
                 if r.landed {
                     k.on_ground = true;
                     k.vx = 0.0;
+                } else if k.y + k.h >= GROUND_Y - 2.0 {
+                    // Hover slightly if dropped above a gap so pickups never vanish before 3 seconds
+                    k.y = GROUND_Y - 14.0;
+                    k.vy = 0.0;
+                    k.vx = 0.0;
+                    k.on_ground = true;
                 }
             }
-            if !self.player.dead && overlaps(k.x, k.y, k.w, k.h, self.player.x, self.player.y, self.player.w, self.player.h) {
-                collected.push(k.kind);
+            if k.life <= 0.0001 {
                 k.life = 0.0;
+                continue;
             }
-            if k.y > VIEW_H_F + 30.0 {
+            if !self.player.dead
+                && !k.collected
+                && overlaps(k.x, k.y, k.w, k.h, self.player.x, self.player.y, self.player.w, self.player.h)
+            {
+                k.collected = true;
                 k.life = 0.0;
+                collected.push(k.kind);
             }
         }
-        self.pickups.retain(|k| k.life > 0.0);
+        self.pickups.retain(|k| !k.collected && k.life > 0.0001);
         for kind in collected {
             self.apply_pickup(kind);
         }
@@ -260,13 +301,15 @@ impl Game {
         let kind = if let Some(f) = forced {
             f
         } else {
+            let need_heal = self.player.hp < MAX_HP - 1;
+            let need_weapon = self.player.weapon == WeaponKind::Pulse;
             let table = [
-                (PickupKind::Health, if self.player.hp < MAX_HP - 1 { 0.30 } else { 0.12 }),
-                (PickupKind::Spread, if self.player.weapon == WeaponKind::Spread { 0.08 } else { 0.22 }),
-                (PickupKind::Laser, if self.player.weapon == WeaponKind::Laser { 0.06 } else { 0.19 }),
-                (PickupKind::Rapid, 0.17),
-                (PickupKind::Shield, 0.15),
-                (PickupKind::Life, 0.05),
+                (PickupKind::Health, if need_heal { 0.34 } else { 0.14 }),
+                (PickupKind::Spread, if self.player.weapon == WeaponKind::Spread { 0.07 } else if need_weapon { 0.25 } else { 0.18 }),
+                (PickupKind::Laser, if self.player.weapon == WeaponKind::Laser { 0.06 } else if need_weapon { 0.22 } else { 0.18 }),
+                (PickupKind::Rapid, if self.player.rapid { 0.07 } else { 0.17 }),
+                (PickupKind::Shield, if self.player.shield { 0.06 } else { 0.16 }),
+                (PickupKind::Life, 0.04),
             ];
             let total: f32 = table.iter().map(|t| t.1).sum();
             let mut roll = self.rng.f32() * total;
@@ -280,19 +323,30 @@ impl Game {
             }
             pick
         };
-        let vx = (self.rng.f32() - 0.5) * 50.0;
+        let min_x = if self.arena_locked && self.arena_x >= 0.0 {
+            self.arena_x + 12.0
+        } else {
+            12.0
+        };
+        let max_x = (self.level.width - 24.0).max(min_x + 10.0);
+        let sx = (x - 6.0).clamp(min_x, max_x);
+        let sy = (y - 8.0).clamp(24.0, GROUND_Y - 14.0);
+        let vx = (self.rng.f32() - 0.5) * 42.0;
         self.pickups.push(Pickup {
-            x: x - 6.0,
-            y: y - 6.0,
+            x: sx,
+            y: sy,
             w: 12.0,
             h: 12.0,
             vx,
-            vy: -120.0,
+            vy: -95.0,
             kind,
             t: 0.0,
             on_ground: false,
-            life: 30.0,
+            life: PICKUP_LIFETIME_SEC,
+            max_life: PICKUP_LIFETIME_SEC,
+            collected: false,
         });
+        self.burst(sx + 6.0, sy + 6.0, kind.info().color, 6, 95.0, ParticleShape::Plus);
     }
 
     fn apply_pickup(&mut self, kind: PickupKind) {
@@ -304,14 +358,19 @@ impl Game {
             }
             PickupKind::Spread => {
                 self.player.weapon = WeaponKind::Spread;
+                self.player.unlocked_weapons |= 2;
+                self.player.weapon_fx_t = 0.45;
                 info.label
             }
             PickupKind::Laser => {
                 self.player.weapon = WeaponKind::Laser;
+                self.player.unlocked_weapons |= 4;
+                self.player.weapon_fx_t = 0.45;
                 info.label
             }
             PickupKind::Rapid => {
                 self.player.rapid = true;
+                self.player.weapon_fx_t = 0.35;
                 "RAPID FIRE"
             }
             PickupKind::Shield => {

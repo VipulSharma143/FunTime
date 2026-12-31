@@ -1,7 +1,7 @@
 use crate::constants::{BossKind, EnemyKind, PickupKind, WeaponKind};
 pub use funtime_common::{
-    AudioEvent, GfxSettings, HudState, InputState, Mode, Preset, StageSummary, TimeMode,
-    WeatherMode,
+    AdaptiveDifficulty, AudioEvent, DifficultyProfile, DifficultyTier, GfxSettings, HudState,
+    InputState, Mode, Preset, StageSummary, TimeMode, WeatherMode,
 };
 
 #[derive(Debug, Clone)]
@@ -26,6 +26,8 @@ pub struct PlayerState {
     pub invuln: f32,
     pub shield: bool,
     pub weapon: WeaponKind,
+    pub unlocked_weapons: u8,
+    pub weapon_fx_t: f32,
     pub rapid: bool,
     pub fire_cd: f32,
     pub anim_t: f32,
@@ -147,6 +149,7 @@ pub struct Bullet {
     pub hits: Vec<u32>,
     pub t: f32,
     pub grav: f32,
+    pub grazed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,6 +195,8 @@ pub struct Pickup {
     pub t: f32,
     pub on_ground: bool,
     pub life: f32,
+    pub max_life: f32,
+    pub collected: bool,
 }
 
 #[derive(Debug, Clone)]
