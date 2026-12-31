@@ -2,11 +2,11 @@
 **/target/
 
 # Android generated & local build files
-pixel-raid-rust/android/.gradle/
-pixel-raid-rust/android/build/
-pixel-raid-rust/android/app/build/
-pixel-raid-rust/android/local.properties
-pixel-raid-rust/android/app/src/main/jniLibs/
+Funtime/android/.gradle/
+Funtime/android/build/
+Funtime/android/app/build/
+Funtime/android/local.properties
+Funtime/android/app/src/main/jniLibs/
 *.apk
 *.aab
 

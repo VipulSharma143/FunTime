@@ -15,31 +15,38 @@ This guide covers **building, testing, and extending Funtime from source**. Ordi
 
 ---
 
-## Workspace Architecture (`pixel-raid-rust/`)
+## Workspace Architecture (`Funtime/`)
 
-- `crates/core` (`pixel_raid_core`) — Deterministic game engine, `480x270` software framebuffer & bloom/water renderer, FM/WAV chiptune synth, save persistence (`session.rs`), Boot BIOS screen, CD Player Deck, and playable cartridges (`pixel_raid.rs`, `astro_viper.rs`).
-- `crates/app` (`pixel_raid_android` cdylib + `pixel-raid-app` bin) — Macroquad window/input/audio host for Windows, macOS, Linux, Android (`quad_main`), and WebAssembly. Embeds Windows `.ico` & `VERSIONINFO` via `build.rs`.
-- `crates/tui` (`pixel_raid_tui`) — 24-bit RGB ANSI half-block terminal renderer (`HalfBlockRenderer`) with localized cell diffing & `quad-snd` audio.
-- `crates/launcher` (`funtime` CLI + `pixel-raid` compatibility alias) — Unified CLI (`launch`, `--terminal`, `--web`, `version`, `check-update`, `update`, `uninstall`), built-in FIPS 180-4 SHA-256 verifier, path-traversal-safe `.zip`/`.tar.gz` extractor, and user directory management (`AppDirs`).
-- `packaging/` — Shared generated icons (`funtime.{png,ico,icns}` via `examples/gen_icons.rs`), Inno Setup `.iss`, macOS `Info.plist.template`, and Linux `.desktop` metadata.
-- `web/` — Minimal WebAssembly shell (`index.html`, `mq_js_bundle.js`, built `pixel_raid_app.wasm`).
-- `android/` — Gradle project (`com.pixelraid.game`) hosting `MainActivity`, `QuadNative`, and `jniLibs/` compiled by `cargo-ndk`.
-- `../retro-pixel-platformer-game/` — Original TypeScript/React reference application preserved intact.
-
+```text
+Funtime/
+├── Games/
+│   ├── Sector Raid/   (Source/, Assets/, Config/)   -> `sector_raid`
+│   └── Astro Viper/   (Source/, Assets/, Config/)   -> `astro_viper`
+├── Engine/
+│   ├── Core/                                        -> `funtime_core` (boot BIOS, CD Deck, catalog, session, controls UI)
+│   ├── Common/                                      -> `funtime_common` (ArcadeGame trait, controls, synth, shared types & UI)
+│   └── Utilities/                                   -> `funtime_utilities` (FrameBuffer, BloomBuffer, font, RNG, gen_icons)
+├── app/               (`pixel_raid_android` cdylib + `pixel-raid-app` bin) -> Desktop/Web/Android Macroquad host
+├── tui/               (`pixel_raid_tui`)            -> 24-bit RGB ANSI half-block terminal renderer + audio
+├── cli/               (`funtime` CLI)               -> Unified terminal CLI, SHA-256 updater & archive extractor
+├── packaging/                                       -> Shared icons (`funtime.{png,ico,icns}`), Inno Setup `.iss`, `.desktop`, `Info.plist`
+├── web/                                             -> WebAssembly shell (`index.html`, `mq_js_bundle.js`, built `.wasm`)
+└── android/                                         -> Gradle project (`com.pixelraid.game`) & `jniLibs/` compiled by `cargo-ndk`
+```
 ---
 
 ## Common Developer Commands
 
-Run inside `pixel-raid-rust/`:
+Run inside `Funtime/`:
 
 ```powershell
 # Windows (runs MSVC toolchain setup automatically)
 .\scripts\run-windows.ps1       # Build & launch GUI
 .\scripts\run-terminal.ps1      # Build & run 24-bit RGB terminal TUI
 .\scripts\run-web.ps1           # Build WASM + launch local web preview
-.\scripts\package-windows.ps1   # Build Funtime-Windows-x64-Portable.zip (+ Setup.exe if ISCC.exe installed)
+.\scripts\package-windows.ps1   # Build Funtime-Windows-x64-Setup.exe
 .\scripts\build-apk.ps1         # Build Android APK via cargo-ndk + Gradle
-cargo test --workspace          # Run core + launcher + tui tests
+cargo test --workspace          # Run tests across Engine, Games, CLI & TUI
 ```
 
 ```bash
@@ -47,25 +54,25 @@ cargo test --workspace          # Run core + launcher + tui tests
 ./scripts/run-linux.sh          # Linux GUI
 ./scripts/run-terminal.sh       # Terminal TUI
 ./scripts/run-web.sh            # Web WASM preview
-./scripts/package-linux.sh      # Linux AppImage + DEB + Portable tar.gz
-./scripts/package-macos.sh aarch64-apple-darwin  # macOS .app + .dmg + Portable tar.gz
+./scripts/package-linux.sh      # Linux AppImage + DEB
+./scripts/package-macos.sh aarch64-apple-darwin  # macOS .app + .dmg
 ./scripts/build-apk.sh          # Android APK
 cargo test --workspace          # Unit tests
 ```
 
-Regenerate crisp icons and README showcase GIFs cleanly from core code:
+Regenerate crisp icons and README showcase GIFs cleanly from Engine code:
 ```bash
-cd pixel-raid-rust
-cargo run --release -p pixel_raid_core --example gen_icons
-cargo run --release -p pixel_raid_core --example render_showcase
+cd Funtime
+cargo run --release -p funtime_utilities --example gen_icons
+cargo run --release -p funtime_core --example render_showcase
 ```
 
 ---
 
 ## Adding a New Game Disc
 
-1. Add a new module under `pixel-raid-rust/crates/core/src/games/` implementing [`ArcadeGame`](pixel-raid-rust/crates/core/src/arcade.rs).
+1. Create a new folder `Funtime/Games/<Game Name>/` with `Config/`, `Assets/`, and `Source/` implementing [`ArcadeGame`](Funtime/Engine/Common/src/arcade.rs) (`Sector Raid` and `Astro Viper` remain independent of each other).
 2. Export `pub const DISC: DiscInfo` and `pub fn create(seed: u64, save: &SaveData) -> Box<dyn ArcadeGame>`.
-3. Register the disc in `GAME_CATALOG` in `pixel-raid-rust/crates/core/src/games/mod.rs`.
+3. Register the path dependency in `Funtime/Engine/Core/Cargo.toml` and append a `DiscEntry` to `GAME_CATALOG` in `Funtime/Engine/Core/src/catalog.rs`.
 
 Your game immediately appears inside the Boot/CD Player Deck across Desktop, Android, Web, and Terminal targets.

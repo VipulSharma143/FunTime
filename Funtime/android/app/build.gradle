@@ -1,0 +1,70 @@
+plugins {
+    id 'com.android.application'
+}
+
+def resolveAndroidSdkDir = {
+    def localProps = rootProject.file('local.properties')
+    if (localProps.exists()) {
+        def props = new Properties()
+        localProps.withInputStream { props.load(it) }
+        def dir = props.getProperty('sdk.dir')
+        if (dir) return new File(dir)
+    }
+    def envHome = System.getenv('ANDROID_HOME')
+    return envHome ? new File(envHome) : null
+}
+
+def sdkDir = resolveAndroidSdkDir()
+def usePreview37 = sdkDir != null &&
+    !new File(sdkDir, 'platforms/android-36').exists() &&
+    new File(sdkDir, 'platforms/android-37.0').exists()
+
+android {
+    namespace 'com.pixelraid.game'
+    compileSdk(usePreview37 ? 37 : 36)
+    buildToolsVersion(usePreview37 ? '37.0.0' : '36.0.0')
+
+    defaultConfig {
+        applicationId "com.pixelraid.game"
+        minSdk 24
+        targetSdk 36
+        versionCode 5
+        versionName "0.0.5"
+
+        ndk {
+            abiFilters "arm64-v8a", "armeabi-v7a", "x86_64"
+        }
+    }
+
+    signingConfigs {
+        release {
+            def ksPath = System.getenv('FUNTIME_KEYSTORE_PATH')
+            if (ksPath) {
+                storeFile file(ksPath)
+                storePassword System.getenv('FUNTIME_KEYSTORE_PASSWORD') ?: ''
+                keyAlias System.getenv('FUNTIME_KEY_ALIAS') ?: ''
+                keyPassword System.getenv('FUNTIME_KEY_PASSWORD') ?: (System.getenv('FUNTIME_KEYSTORE_PASSWORD') ?: '')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (System.getenv('FUNTIME_KEYSTORE_PATH')) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDirs = ['src/main/jniLibs']
+        }
+    }
+}

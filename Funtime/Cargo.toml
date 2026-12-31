@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = [
+    "Engine/Utilities",
+    "Engine/Common",
+    "Engine/Core",
+    "Games/Sector Raid",
+    "Games/Astro Viper",
+    "app",
+    "tui",
+    "cli",
+]
+
+[workspace.package]
+version = "0.0.5"
+edition = "2021"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+[profile.dev]
+opt-level = 2

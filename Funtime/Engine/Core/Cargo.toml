@@ -1,0 +1,13 @@
+[package]
+name = "funtime_core"
+version.workspace = true
+edition.workspace = true
+description = "Funtime Engine Core: console boot, CD player menu, game catalog, session & controls"
+
+[dependencies]
+funtime_utilities = { path = "../Utilities" }
+funtime_common = { path = "../Common" }
+sector_raid = { path = "../../Games/Sector Raid" }
+astro_viper = { path = "../../Games/Astro Viper" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

@@ -2,6 +2,11 @@
 
 All notable player-facing updates to **Funtime** are documented in this file.
 
+## [0.0.5] - 2026-12-31
+### Changed
+- **Unified Pure-Rust Workspace (`Funtime/`):** Consolidated the codebase into a clean modular workspace separating core engine crates (`Utilities`, `Common`, `Core`) from independent game discs (`Sector Raid`, `Astro Viper`) and removed legacy duplicate project folders.
+- **Refreshed CI/CD & Packaging Workflows:** Updated multi-platform GitHub Actions pipelines, build scripts, and documentation for the unified `Funtime/` structure.
+
 ## [0.0.4] - 2026-12-30
 ### Improved
 - **Streamlined Setup-Only Releases:** Removed redundant `.zip` and `.tar.gz` archive clutter so each platform ships clean, ready-to-run downloads (`Funtime-Windows-x64-Setup.exe`, `Funtime-Linux-x64.AppImage`, `Funtime-Linux-x64.deb`, macOS `.dmg`, and `Funtime.apk` when Android release signing is configured).

@@ -1,0 +1,8 @@
+[package]
+name = "funtime_common"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+funtime_utilities = { path = "../Utilities" }
+serde = { version = "1", features = ["derive"] }

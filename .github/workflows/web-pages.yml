@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Sync version from CHANGELOG.md
-        run: bash pixel-raid-rust/scripts/sync-version.sh
+        run: bash Funtime/scripts/sync-version.sh
 
       - name: Install Rust WASM toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -32,10 +32,10 @@ jobs:
       - name: Cache Rust WASM target
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: pixel-raid-rust -> target
+          workspaces: Funtime -> target
 
       - name: Build WASM bundle
-        working-directory: pixel-raid-rust
+        working-directory: Funtime
         run: |
           cargo build -p pixel_raid_app --bin pixel-raid-app --target wasm32-unknown-unknown --release --quiet
           cp target/wasm32-unknown-unknown/release/pixel-raid-app.wasm web/pixel_raid_app.wasm
@@ -46,7 +46,7 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: pixel-raid-rust/web
+          path: Funtime/web
 
       - name: Deploy to GitHub Pages
         id: deployment

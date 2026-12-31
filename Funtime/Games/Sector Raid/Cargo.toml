@@ -1,0 +1,14 @@
+[package]
+name = "sector_raid"
+version.workspace = true
+edition.workspace = true
+description = "Funtime Sector Raid: run-and-gun action platformer"
+
+[lib]
+name = "sector_raid"
+path = "Source/lib.rs"
+
+[dependencies]
+funtime_utilities = { path = "../../Engine/Utilities" }
+funtime_common = { path = "../../Engine/Common" }
+serde = { version = "1.0", features = ["derive"] }

@@ -12,15 +12,15 @@
 
 1. Bump the version in `CHANGELOG.md` (or run `sync-version.ps1` / `sync-version.sh`):
    ```powershell
-   .\pixel-raid-rust\scripts\sync-version.ps1 0.0.4 -Notes "Summary of player-facing changes."
+   .\Funtime\scripts\sync-version.ps1 0.0.5 -Notes "Summary of player-facing changes."
    ```
    ```bash
-   ./pixel-raid-rust/scripts/sync-version.sh 0.0.4 "Summary of player-facing changes."
+   bash Funtime/scripts/sync-version.sh 0.0.5 "Summary of player-facing changes."
    ```
 2. This automatically synchronizes:
-   - `pixel-raid-rust/Cargo.toml` (`[workspace.package].version`)
-   - `pixel-raid-rust/Cargo.lock` (local crate versions)
-   - `pixel-raid-rust/android/app/build.gradle` (`versionCode` & `versionName`)
+   - `Funtime/Cargo.toml` (`[workspace.package].version`)
+   - `Funtime/Cargo.lock` (local crate versions)
+   - `Funtime/android/app/build.gradle` (`versionCode` & `versionName`)
    - Compile-time versions shown inside Boot Screen, CD Deck, TUI, and `funtime version`
 
 3. Push to `main`:

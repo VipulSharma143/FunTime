@@ -24,7 +24,7 @@ jobs:
       - name: Sync version and resolve target release tag
         id: meta
         run: |
-          bash pixel-raid-rust/scripts/sync-version.sh
+          bash Funtime/scripts/sync-version.sh
           TAG_IN="${{ inputs.tag }}"
           if [[ -n "$TAG_IN" ]]; then
             VER="${TAG_IN#v}"
@@ -46,10 +46,10 @@ jobs:
       - name: Cache Rust workspace
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: pixel-raid-rust -> target
+          workspaces: Funtime -> target
 
       - name: Build WebAssembly bundle for macOS app web fallback
-        working-directory: pixel-raid-rust
+        working-directory: Funtime
         run: |
           cargo build -p pixel_raid_app --bin pixel-raid-app --target wasm32-unknown-unknown --release --quiet
           cp target/wasm32-unknown-unknown/release/pixel-raid-app.wasm web/pixel_raid_app.wasm
@@ -83,8 +83,8 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           V="${{ steps.meta.outputs.version }}"
-          bash pixel-raid-rust/scripts/package-macos.sh aarch64-apple-darwin "$V"
-          bash pixel-raid-rust/scripts/package-macos.sh x86_64-apple-darwin "$V"
+          bash Funtime/scripts/package-macos.sh aarch64-apple-darwin "$V"
+          bash Funtime/scripts/package-macos.sh x86_64-apple-darwin "$V"
 
       - name: Validate macOS app bundles, architectures, and CLI binary
         run: |

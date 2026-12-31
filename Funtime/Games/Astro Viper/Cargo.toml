@@ -1,0 +1,13 @@
+[package]
+name = "astro_viper"
+version.workspace = true
+edition.workspace = true
+description = "Funtime Astro Viper: arcade space shooter"
+
+[lib]
+name = "astro_viper"
+path = "Source/lib.rs"
+
+[dependencies]
+funtime_utilities = { path = "../../Engine/Utilities" }
+funtime_common = { path = "../../Engine/Common" }

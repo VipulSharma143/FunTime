@@ -87,7 +87,7 @@ jobs:
           path: release_notes.md
 
   test:
-    name: Workspace Tests & Legacy TS Check
+    name: Workspace Tests & Script Checks
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -98,7 +98,7 @@ jobs:
           sudo apt-get install -qq -y libasound2-dev libx11-dev libxi-dev libxcursor-dev libgl1-mesa-dev libudev-dev pkg-config
 
       - name: Sync version from CHANGELOG.md
-        run: bash pixel-raid-rust/scripts/sync-version.sh
+        run: bash Funtime/scripts/sync-version.sh
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -106,32 +106,22 @@ jobs:
       - name: Cache Rust workspace
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: pixel-raid-rust -> target
+          workspaces: Funtime -> target
 
       - name: Run Rust workspace unit tests
-        working-directory: pixel-raid-rust
+        working-directory: Funtime
         run: cargo test --workspace --quiet
 
-      - name: Verify shell and PowerShell launcher scripts syntax
+      - name: Verify shell launcher and build scripts syntax
         run: |
           bash -n scripts/install.sh
           bash -n scripts/gen-release-manifest.sh
-          bash -n pixel-raid-rust/scripts/package-linux.sh
-          bash -n pixel-raid-rust/scripts/package-macos.sh
-          bash -n pixel-raid-rust/scripts/build-apk.sh
-
-      - name: Setup Node.js for legacy TypeScript reference
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: retro-pixel-platformer-game/package-lock.json
-
-      - name: Build original TypeScript/React reference app
-        working-directory: retro-pixel-platformer-game
-        run: |
-          npm ci --no-audit --no-fund --loglevel=error
-          npm run build --silent
+          bash -n Funtime/scripts/_env.sh
+          bash -n Funtime/scripts/sync-version.sh
+          bash -n Funtime/scripts/install-cli.sh
+          bash -n Funtime/scripts/package-linux.sh
+          bash -n Funtime/scripts/package-macos.sh
+          bash -n Funtime/scripts/build-apk.sh
 
   build-web:
     name: Build WebAssembly Bundle
@@ -142,7 +132,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Sync version from CHANGELOG.md
-        run: bash pixel-raid-rust/scripts/sync-version.sh
+        run: bash Funtime/scripts/sync-version.sh
 
       - name: Install Rust WASM toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -152,10 +142,10 @@ jobs:
       - name: Cache Rust WASM target
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: pixel-raid-rust -> target
+          workspaces: Funtime -> target
 
       - name: Build WebAssembly release
-        working-directory: pixel-raid-rust
+        working-directory: Funtime
         run: |
           cargo build -p pixel_raid_app --bin pixel-raid-app --target wasm32-unknown-unknown --release --quiet
           cp target/wasm32-unknown-unknown/release/pixel-raid-app.wasm web/pixel_raid_app.wasm
@@ -177,7 +167,7 @@ jobs:
 
       - name: Sync version from CHANGELOG.md
         shell: pwsh
-        run: ./pixel-raid-rust/scripts/sync-version.ps1
+        run: ./Funtime/scripts/sync-version.ps1
 
       - name: Download prebuilt WebAssembly assets
         uses: actions/download-artifact@v4
@@ -187,7 +177,7 @@ jobs:
 
       - name: Stage WebAssembly assets into web directory
         shell: pwsh
-        run: Expand-Archive -Path dist-web-in/Funtime-Web-WASM.zip -DestinationPath pixel-raid-rust/web -Force
+        run: Expand-Archive -Path dist-web-in/Funtime-Web-WASM.zip -DestinationPath Funtime/web -Force
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -195,7 +185,7 @@ jobs:
       - name: Cache Rust workspace
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: pixel-raid-rust -> target
+          workspaces: Funtime -> target
 
       - name: Ensure Inno Setup 6 is installed
         shell: pwsh
@@ -208,7 +198,7 @@ jobs:
       - name: Build and package Windows x64 Setup EXE
         shell: pwsh
         run: |
-          ./pixel-raid-rust/scripts/package-windows.ps1 `
+          ./Funtime/scripts/package-windows.ps1 `
             -Version "${{ needs.version-gate.outputs.version }}" `
             -OutDir "${{ github.workspace }}/dist-windows" `
             -SkipWeb
@@ -251,7 +241,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Sync version from CHANGELOG.md
-        run: bash pixel-raid-rust/scripts/sync-version.sh
+        run: bash Funtime/scripts/sync-version.sh
 
       - name: Download prebuilt WebAssembly assets
         uses: actions/download-artifact@v4
@@ -260,7 +250,7 @@ jobs:
           path: dist-web-in
 
       - name: Stage WebAssembly assets into web directory
-        run: unzip -oq dist-web-in/Funtime-Web-WASM.zip -d pixel-raid-rust/web
+        run: unzip -oq dist-web-in/Funtime-Web-WASM.zip -d Funtime/web
 
       - name: Install Linux audio, X11, OpenGL, and packaging tools
         run: |
@@ -275,12 +265,12 @@ jobs:
       - name: Cache Rust workspace
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: pixel-raid-rust -> target
+          workspaces: Funtime -> target
 
       - name: Build and package Linux AppImage and DEB
         env:
           OUT_DIR: ${{ github.workspace }}/dist-linux
-        run: bash pixel-raid-rust/scripts/package-linux.sh "${{ needs.version-gate.outputs.version }}"
+        run: bash Funtime/scripts/package-linux.sh "${{ needs.version-gate.outputs.version }}"
 
       - name: Validate Linux DEB install/uninstall & AppImage execution
         run: |
@@ -315,7 +305,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Sync version from CHANGELOG.md
-        run: bash pixel-raid-rust/scripts/sync-version.sh
+        run: bash Funtime/scripts/sync-version.sh
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -349,10 +339,10 @@ jobs:
       - name: Cache Rust Android artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: pixel-raid-rust -> target
+          workspaces: Funtime -> target
 
       - name: Build Android native NDK libraries
-        working-directory: pixel-raid-rust
+        working-directory: Funtime
         run: |
           mkdir -p android/app/src/main/jniLibs
           cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o android/app/src/main/jniLibs build --release --lib -p pixel_raid_app --quiet
@@ -378,7 +368,7 @@ jobs:
           fi
 
       - name: Assemble Android APK
-        working-directory: pixel-raid-rust/android
+        working-directory: Funtime/android
         env:
           FUNTIME_KEYSTORE_PATH: ${{ steps.ks.outputs.keystore_path }}
           FUNTIME_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
