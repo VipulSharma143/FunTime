@@ -123,20 +123,22 @@ impl SoftwareRenderer {
                 gfx,
             );
         }
-        if !s.player.dead {
-            world::draw_shadow(
-                &mut self.fb,
-                s.player.x,
-                s.player.y,
-                s.player.w,
-                s.player.h,
-                false,
-                s.level,
-                world_ox,
-                world_oy,
-                &sky,
-                gfx,
-            );
+        for p in std::iter::once(s.player).chain(s.extra_players.iter()) {
+            if !p.dead && !p.eliminated {
+                world::draw_shadow(
+                    &mut self.fb,
+                    p.x,
+                    p.y,
+                    p.w,
+                    p.h,
+                    false,
+                    s.level,
+                    world_ox,
+                    world_oy,
+                    &sky,
+                    gfx,
+                );
+            }
         }
         for e in s.enemies {
             world::draw_enemy(
@@ -238,7 +240,7 @@ impl SoftwareRenderer {
         }
 
         // 7. HUD, Overlays, Graphics Menu
-        ui::draw_hud(&mut self.fb, &mut self.buttons, hud);
+        ui::draw_hud(&mut self.fb, &mut self.buttons, s, hud);
         if self.gfx_open {
             ui::draw_gfx_menu(&mut self.fb, &mut self.buttons, self.gfx_cursor, gfx);
         } else {
@@ -250,7 +252,7 @@ impl SoftwareRenderer {
                         ui::draw_clear_overlay(&mut self.fb, &mut self.buttons, sum);
                     }
                 }
-                Mode::GameOver => ui::draw_gameover_overlay(&mut self.fb, &mut self.buttons, hud),
+                Mode::GameOver => ui::draw_gameover_overlay(&mut self.fb, &mut self.buttons, s, hud),
                 Mode::Playing => {}
             }
         }

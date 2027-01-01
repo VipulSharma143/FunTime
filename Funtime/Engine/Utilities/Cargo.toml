@@ -2,3 +2,7 @@
 name = "funtime_utilities"
 version.workspace = true
 edition.workspace = true
+
+[[example]]
+name = "gen_icons"
+path = "tools/gen_icons.rs"

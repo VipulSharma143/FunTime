@@ -264,5 +264,5 @@ pub fn spawn_cap(stage: i32) -> usize {
 
 pub fn active_screen_cap(stage: i32, profile: &funtime_common::DifficultyProfile) -> usize {
     let base = (3 + ((stage - 1).max(0) / 2) as usize).min(9) as f32;
-    (base * profile.spawn_cap_mul).round().clamp(2.0, 12.0) as usize
+    (base * profile.spawn_cap_mul).round().clamp(2.0, 16.0) as usize
 }

@@ -47,12 +47,7 @@ impl Game {
             return;
         };
 
-        let px = self.player.x;
-        let py = self.player.y;
-        let pw = self.player.w;
-        let ph = self.player.h;
-        let p_cx = px + pw * 0.5;
-        let p_cy = py + ph * 0.5;
+        let (p_cx, p_cy, _, _, _, _) = self.nearest_living_player(b.x + b.w * 0.5, b.y + b.h * 0.5);
 
         b.t += dt;
         b.state_t += dt;

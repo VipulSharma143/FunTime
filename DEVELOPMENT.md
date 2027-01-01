@@ -23,9 +23,9 @@ Funtime/
 │   ├── Sector Raid/   (Source/, Assets/, Config/)   -> `sector_raid`
 │   └── Astro Viper/   (Source/, Assets/, Config/)   -> `astro_viper`
 ├── Engine/
-│   ├── Core/                                        -> `funtime_core` (boot BIOS, CD Deck, catalog, session, controls UI)
-│   ├── Common/                                      -> `funtime_common` (ArcadeGame trait, controls, synth, shared types & UI)
-│   └── Utilities/                                   -> `funtime_utilities` (FrameBuffer, BloomBuffer, font, RNG, gen_icons)
+│   ├── Core/                                        -> `funtime_core` (boot, CD Deck, multiplayer lobby, catalog, showcase/)
+│   ├── Common/                                      -> `funtime_common` (ArcadeGame, difficulty/, multiplayer/, perf, controls, synth)
+│   └── Utilities/                                   -> `funtime_utilities` (FrameBuffer, BloomBuffer, font, RNG, tools/gen_icons)
 ├── app/               (`pixel_raid_android` cdylib + `pixel-raid-app` bin) -> Desktop/Web/Android Macroquad host
 ├── tui/               (`pixel_raid_tui`)            -> 24-bit RGB ANSI half-block terminal renderer + audio
 ├── cli/               (`funtime` CLI)               -> Unified terminal CLI, SHA-256 updater & archive extractor
@@ -65,6 +65,16 @@ Regenerate crisp icons and README showcase GIFs cleanly from Engine code:
 cd Funtime
 cargo run --release -p funtime_utilities --example gen_icons
 cargo run --release -p funtime_core --example render_showcase
+```
+
+Auto-sync versions, Android Gradle, docs & WebAssembly after editing `CHANGELOG.md`:
+```powershell
+.\scripts\sync-changelog.ps1              # Detects CHANGELOG changes and syncs automatically
+.\scripts\sync-changelog.ps1 -Watch       # Watches CHANGELOG.md and syncs on every save
+.\scripts\sync-changelog.ps1 -InstallHook # Auto-syncs on git commit when CHANGELOG.md changes
+```
+```bash
+bash scripts/sync-changelog.sh              # Detects CHANGELOG changes (supports --watch, --install-hook)
 ```
 
 ---

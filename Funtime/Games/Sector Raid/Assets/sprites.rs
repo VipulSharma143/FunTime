@@ -442,6 +442,7 @@ fn bake_sprite(rows: &[String], pal: &[(char, &str)]) -> SpritePixels {
 pub struct SpriteBank {
     slots: Vec<SpritePixels>,
     weapons: Vec<SpritePixels>,
+    hero_avatars: Vec<SpritePixels>,
 }
 
 impl SpriteBank {
@@ -1160,12 +1161,41 @@ impl SpriteBank {
             weapons.push(bake_sprite(&flip_v(u), WEAPON_PAL));
         }
 
-        Self { slots, weapons }
+        // Pre-bake all 6 Hero avatar palette variants (6 x 7 = 42 sprites) so 4P rendering has zero per-frame RGB scans.
+        let mut hero_avatars = Vec::with_capacity(funtime_common::PlayerAvatar::ALL.len() * 7);
+        for &av in &funtime_common::PlayerAvatar::ALL {
+            for hero_slot in 0..7 {
+                let base = &slots[hero_slot];
+                let mut rgba = base.rgba.clone();
+                for px in rgba.chunks_exact_mut(4) {
+                    let mapped = av.remap_hero_rgba([px[0], px[1], px[2], px[3]]);
+                    px.copy_from_slice(&mapped);
+                }
+                hero_avatars.push(SpritePixels {
+                    w: base.w,
+                    h: base.h,
+                    rgba,
+                    flash_rgba: base.flash_rgba.clone(),
+                });
+            }
+        }
+
+        Self {
+            slots,
+            weapons,
+            hero_avatars,
+        }
     }
 
     #[inline]
     pub fn get(&self, id: SpriteId) -> &SpritePixels {
         &self.slots[id as usize]
+    }
+
+    #[inline]
+    pub fn get_hero_avatar(&self, id: SpriteId, avatar: funtime_common::PlayerAvatar) -> &SpritePixels {
+        let hero_idx = (id as usize).min(6);
+        &self.hero_avatars[avatar.index() * 7 + hero_idx]
     }
 
     #[inline]

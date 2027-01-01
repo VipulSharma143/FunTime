@@ -1,171 +1,34 @@
+pub mod coop_runtime;
+pub mod persistence;
+
 use crate::catalog::{create_disc, GAME_CATALOG};
+use crate::lobby::{RoomLobbyOutcome, RoomLobbyUi, ACT_AVATAR_NEXT, ACT_AVATAR_PREV};
 use crate::system::{BootScreen, CdPlayerUi, ChangelogMenu, ControlsMenu, ControlsTab};
 use funtime_common::{
-    ArcadeGame, AudioEvent, BindAction, ControlKey, GameControls, GfxSettings, Hotkey, InputState,
-    NavKey, SaveData, StepOutcome, TouchElement, TouchLayout, TouchVisualState, UiAction,
-    HitButton, draw_touch_overlay, STEP,
+    draw_touch_overlay, ArcadeGame, AudioEvent, BindAction, ControlKey, GameControls, HitButton,
+    Hotkey, InputState, NavKey, PerformanceGovernor, SaveData, StepOutcome, TouchElement,
+    TouchLayout, TouchVisualState, UiAction, STEP,
 };
 use funtime_utilities::{apply_emissive_bloom, BloomBuffer, FrameBuffer};
 
+use coop_runtime::CoopMatchSession;
+
+pub use persistence::{load_save, store_save, store_save_full};
+
 pub const GFX_ROW_COUNT: usize = 10;
 
-#[cfg(not(target_arch = "wasm32"))]
-fn save_path() -> Option<std::path::PathBuf> {
-    if let Ok(custom) = std::env::var("FUNTIME_DATA_DIR") {
-        let trimmed = custom.trim();
-        if !trimmed.is_empty() {
-            return Some(std::path::PathBuf::from(trimmed).join("save.json"));
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            return Some(
-                std::path::PathBuf::from(local)
-                    .join("Funtime")
-                    .join("data")
-                    .join("save.json"),
-            );
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        if let Ok(home) = std::env::var("HOME") {
-            return Some(
-                std::path::PathBuf::from(home)
-                    .join("Library")
-                    .join("Application Support")
-                    .join("Funtime")
-                    .join("data")
-                    .join("save.json"),
-            );
-        }
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
-    {
-        if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-            if !xdg.trim().is_empty() {
-                return Some(
-                    std::path::PathBuf::from(xdg)
-                        .join("funtime")
-                        .join("data")
-                        .join("save.json"),
-                );
-            }
-        }
-        if let Ok(home) = std::env::var("HOME") {
-            return Some(
-                std::path::PathBuf::from(home)
-                    .join(".local")
-                    .join("share")
-                    .join("funtime")
-                    .join("data")
-                    .join("save.json"),
-            );
-        }
-    }
-    None
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn legacy_save_path() -> Option<std::path::PathBuf> {
-    #[cfg(target_os = "windows")]
-    {
-        if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            return Some(
-                std::path::PathBuf::from(local)
-                    .join("PixelRaid")
-                    .join("save.json"),
-            );
-        }
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "android")))]
-    {
-        if let Ok(home) = std::env::var("HOME") {
-            return Some(
-                std::path::PathBuf::from(home)
-                    .join(".local")
-                    .join("share")
-                    .join("pixel-raid")
-                    .join("save.json"),
-            );
-        }
-    }
-    None
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn load_save_from_paths(primary: Option<&std::path::Path>, legacy: Option<&std::path::Path>) -> SaveData {
-    if let Some(p) = primary {
-        if let Ok(txt) = std::fs::read_to_string(p) {
-            if let Ok(s) = serde_json::from_str::<SaveData>(&txt) {
-                return s;
-            }
-        }
-    }
-    if let Some(lp) = legacy {
-        if let Ok(txt) = std::fs::read_to_string(lp) {
-            if let Ok(s) = serde_json::from_str::<SaveData>(&txt) {
-                if let Some(p) = primary {
-                    if let Some(parent) = p.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    let _ = std::fs::write(p, &txt);
-                }
-                return s;
-            }
-        }
-    }
-    SaveData::default()
-}
-
-pub fn load_save() -> SaveData {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let primary = save_path();
-        let legacy = legacy_save_path();
-        return load_save_from_paths(primary.as_deref(), legacy.as_deref());
-    }
-    #[cfg(target_arch = "wasm32")]
-    SaveData::default()
-}
-
-pub fn store_save(hi: i32, muted: bool, gfx: &GfxSettings) {
-    let mut existing = load_save();
-    existing.hi = hi;
-    existing.muted = muted;
-    existing.gfx = gfx.clone();
-    store_save_full(&existing);
-}
-
-pub fn store_save_full(data: &SaveData) {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        if let Some(p) = save_path() {
-            if let Some(parent) = p.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            if let Ok(txt) = serde_json::to_string_pretty(data) {
-                let _ = std::fs::write(p, txt);
-            }
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = data;
-    }
-}
-
-enum SessionMode {
+pub(super) enum SessionMode {
     Boot(BootScreen),
     CdPlayer(CdPlayerUi),
+    RoomLobby(Box<RoomLobbyUi>),
     InGame(Box<dyn ArcadeGame>),
+    CoopMatch(Box<CoopMatchSession>),
 }
 
 /// Top-level runtime controller: Boot Screen -> CD Player Deck -> Active Game Disc.
 pub struct GameSession {
-    seed: u64,
-    mode: SessionMode,
+    pub(super) seed: u64,
+    pub(super) mode: SessionMode,
     controls_menu: Option<ControlsMenu>,
     changelog_menu: Option<ChangelogMenu>,
     pub save: SaveData,
@@ -174,8 +37,9 @@ pub struct GameSession {
     pub fb: FrameBuffer,
     pub buttons: Vec<HitButton>,
     pub input: InputState,
-    acc: f32,
-    audio_queue: Vec<AudioEvent>,
+    pub perf: PerformanceGovernor,
+    pub(super) acc: f32,
+    pub(super) audio_queue: Vec<AudioEvent>,
     bloom: BloomBuffer,
 }
 
@@ -197,6 +61,7 @@ impl GameSession {
             fb: FrameBuffer::new(),
             buttons: Vec::with_capacity(32),
             input: InputState::default(),
+            perf: PerformanceGovernor::new(),
             acc: 0.0,
             audio_queue: Vec::new(),
             bloom: BloomBuffer::new(),
@@ -219,12 +84,47 @@ impl GameSession {
     }
 
     #[inline]
+    pub fn is_text_input_active(&self) -> bool {
+        self.controls_menu.is_none()
+            && self.changelog_menu.is_none()
+            && matches!(&self.mode, SessionMode::RoomLobby(l) if l.is_text_input_active())
+    }
+
+    pub fn room_lobby(&self) -> Option<&RoomLobbyUi> {
+        match &self.mode {
+            SessionMode::RoomLobby(l) => Some(l),
+            _ => None,
+        }
+    }
+
+    pub fn room_lobby_mut(&mut self) -> Option<&mut RoomLobbyUi> {
+        match &mut self.mode {
+            SessionMode::RoomLobby(l) => Some(l),
+            _ => None,
+        }
+    }
+
+    pub fn on_text_char(&mut self, ch: char) {
+        if let SessionMode::RoomLobby(l) = &mut self.mode {
+            l.push_char(ch);
+        }
+    }
+
+    pub fn on_text_backspace(&mut self) {
+        if let SessionMode::RoomLobby(l) = &mut self.mode {
+            l.backspace();
+        }
+    }
+
+    #[inline]
     pub fn active_disc_id(&self) -> &'static str {
         if let Some(menu) = &self.controls_menu {
             return menu.active_disc_id();
         }
         match &self.mode {
             SessionMode::InGame(g) => g.info().id,
+            SessionMode::CoopMatch(c) => c.cart.info().id,
+            SessionMode::RoomLobby(_) => "pixel-raid",
             _ => GAME_CATALOG[self.selected_disc() % GAME_CATALOG.len()].info.id,
         }
     }
@@ -308,12 +208,27 @@ impl GameSession {
     pub fn is_playing(&self) -> bool {
         self.controls_menu.is_none()
             && self.changelog_menu.is_none()
-            && matches!(&self.mode, SessionMode::InGame(g) if g.is_playing())
+            && match &self.mode {
+                SessionMode::InGame(g) => g.is_playing(),
+                SessionMode::CoopMatch(c) => c.cart.is_playing(),
+                _ => false,
+            }
     }
 
     #[inline]
     pub fn is_gfx_open(&self) -> bool {
-        matches!(&self.mode, SessionMode::InGame(g) if g.gfx_open())
+        match &self.mode {
+            SessionMode::InGame(g) => g.gfx_open(),
+            SessionMode::CoopMatch(c) => c.cart.gfx_open(),
+            _ => false,
+        }
+    }
+
+    pub fn open_coop_rooms(&mut self) {
+        self.acc = 0.0;
+        self.input = InputState::default();
+        self.audio_queue.push(AudioEvent::StopMusic);
+        self.mode = SessionMode::RoomLobby(Box::new(RoomLobbyUi::new(self.seed, self.show_touch)));
     }
 
     #[inline]
@@ -355,13 +270,15 @@ impl GameSession {
         self.mode = SessionMode::CdPlayer(CdPlayerUi::new(disc));
     }
 
-    fn apply_outcome(&mut self, out: StepOutcome) {
+    pub(super) fn apply_outcome(&mut self, out: StepOutcome) {
         self.audio_queue.extend(out.audio_events);
         let mut dirty = false;
-        if let Some(hi) = out.updated_hi {
-            if hi != self.save.hi {
-                self.save.hi = hi;
-                dirty = true;
+        if !matches!(self.mode, SessionMode::CoopMatch(_)) {
+            if let Some(hi) = out.updated_hi {
+                if hi != self.save.hi {
+                    self.save.hi = hi;
+                    dirty = true;
+                }
             }
         }
         if let Some(m) = out.updated_muted {
@@ -377,7 +294,9 @@ impl GameSession {
         if dirty {
             self.save();
         }
-        if out.eject_to_cd {
+        if out.open_coop_rooms {
+            self.open_coop_rooms();
+        } else if out.eject_to_cd {
             self.eject_to_cd();
         }
     }
@@ -435,12 +354,37 @@ impl GameSession {
                     false
                 }
             },
+            SessionMode::RoomLobby(lobby) => match key {
+                Hotkey::ToggleMute => {
+                    self.save.muted = !self.save.muted;
+                    self.audio_queue.push(AudioEvent::SetMuted(self.save.muted));
+                    self.save();
+                    true
+                }
+                Hotkey::BackOrPause => {
+                    if lobby.is_text_input_active() {
+                        lobby.blur_focus();
+                    } else if lobby.in_room() {
+                        lobby.leave_room();
+                    } else {
+                        self.eject_to_cd();
+                    }
+                    true
+                }
+                Hotkey::EjectDisc => {
+                    lobby.leave_room();
+                    self.eject_to_cd();
+                    true
+                }
+                _ => false,
+            },
             SessionMode::InGame(game) => {
                 let mut out = StepOutcome::default();
                 let handled = game.on_hotkey(key, &mut out);
                 self.apply_outcome(out);
                 handled
             }
+            SessionMode::CoopMatch(_) => self.handle_coop_hotkey(key),
         }
     }
 
@@ -451,9 +395,7 @@ impl GameSession {
                 NavKey::Right => cl.next_version(),
                 NavKey::Up => cl.scroll_up(),
                 NavKey::Down => cl.scroll_down(),
-                NavKey::Confirm => {
-                    self.changelog_menu = None;
-                }
+                NavKey::Confirm => self.changelog_menu = None,
             }
             return true;
         }
@@ -544,18 +486,48 @@ impl GameSession {
                     true
                 }
             },
+            SessionMode::RoomLobby(lobby) => {
+                if lobby.is_text_input_active() {
+                    if nav == NavKey::Confirm {
+                        lobby.blur_focus();
+                        return true;
+                    }
+                    return false;
+                }
+                match nav {
+                    NavKey::Left | NavKey::Up => {
+                        lobby.handle_action(ACT_AVATAR_PREV);
+                        true
+                    }
+                    NavKey::Right | NavKey::Down => {
+                        lobby.handle_action(ACT_AVATAR_NEXT);
+                        true
+                    }
+                    NavKey::Confirm => {
+                        if lobby.in_room() {
+                            lobby.toggle_ready();
+                        } else {
+                            lobby.create_room();
+                        }
+                        true
+                    }
+                }
+            }
             SessionMode::InGame(game) => {
                 let mut out = StepOutcome::default();
                 let handled = game.on_nav(nav, &mut out);
                 self.apply_outcome(out);
                 handled
             }
+            SessionMode::CoopMatch(_) => self.handle_coop_nav(nav),
         }
     }
 
     pub fn on_jump_press(&mut self) {
-        if let SessionMode::InGame(game) = &mut self.mode {
-            game.on_jump_press();
+        match &mut self.mode {
+            SessionMode::InGame(game) => game.on_jump_press(),
+            SessionMode::CoopMatch(coop) => coop.local_jump_edge = true,
+            _ => {}
         }
     }
 
@@ -617,6 +589,7 @@ impl GameSession {
                         cd.begin_launch();
                     }
                     UiAction::OpenControls => self.open_controls(),
+                    UiAction::OpenCoopRooms => self.open_coop_rooms(),
                     UiAction::OpenChangelog => self.changelog_menu = Some(ChangelogMenu::new()),
                     UiAction::ReplayBoot => self.replay_boot(),
                     UiAction::ToggleMute => {
@@ -628,6 +601,22 @@ impl GameSession {
                 }
                 true
             }
+            SessionMode::RoomLobby(lobby) => {
+                if let UiAction::RoomUiAction(act) = action {
+                    match lobby.handle_action(act) {
+                        RoomLobbyOutcome::CloseToDeck => self.eject_to_cd(),
+                        RoomLobbyOutcome::LaunchMatch(payload) => {
+                            let coop = CoopMatchSession::from_launch(payload, &self.save);
+                            self.acc = 0.0;
+                            self.input = InputState::default();
+                            self.mode = SessionMode::CoopMatch(Box::new(coop));
+                        }
+                        RoomLobbyOutcome::None => {}
+                    }
+                    return true;
+                }
+                false
+            }
             SessionMode::InGame(game) => {
                 if action == UiAction::OpenControls {
                     self.open_controls();
@@ -638,6 +627,7 @@ impl GameSession {
                 self.apply_outcome(out);
                 handled
             }
+            SessionMode::CoopMatch(_) => self.handle_coop_action(action),
         }
     }
 
@@ -647,15 +637,9 @@ impl GameSession {
         };
         let disc_id = menu.active_disc_id();
         match action {
-            UiAction::CloseControls => {
-                self.close_controls();
-            }
-            UiAction::ControlsPrevGame => {
-                menu.prev_game();
-            }
-            UiAction::ControlsNextGame => {
-                menu.next_game();
-            }
+            UiAction::CloseControls => self.close_controls(),
+            UiAction::ControlsPrevGame => menu.prev_game(),
+            UiAction::ControlsNextGame => menu.next_game(),
             UiAction::ControlsTabKeyboard => {
                 menu.capturing = None;
                 menu.tab = ControlsTab::Keyboard;
@@ -684,9 +668,7 @@ impl GameSession {
                 );
                 self.save();
             }
-            UiAction::TouchSelectElement(elem) => {
-                menu.selected_elem = elem;
-            }
+            UiAction::TouchSelectElement(elem) => menu.selected_elem = elem,
             UiAction::TouchScaleDelta(sign) => {
                 let elem = menu.selected_elem;
                 self.save
@@ -721,6 +703,7 @@ impl GameSession {
     }
 
     pub fn step_simulation(&mut self, dt_raw: f32) -> Vec<AudioEvent> {
+        self.perf.record_frame(dt_raw);
         if self.controls_menu.is_some() || self.changelog_menu.is_some() {
             return std::mem::take(&mut self.audio_queue);
         }
@@ -728,6 +711,8 @@ impl GameSession {
         let mut launch_idx: Option<usize> = None;
         let mut pending_out: Option<StepOutcome> = None;
         let mut skip_boot = false;
+        let mut room_outcome: Option<RoomLobbyOutcome> = None;
+        let mut coop_exit_to_lobby: Option<(funtime_common::RoomCardInfo, bool)> = None;
 
         match &mut self.mode {
             SessionMode::Boot(boot) => {
@@ -737,10 +722,15 @@ impl GameSession {
                 }
                 self.audio_queue.extend(ev);
             }
-            SessionMode::CdPlayer(cd) => {
-                launch_idx = cd.step(dt);
+            SessionMode::CdPlayer(cd) => launch_idx = cd.step(dt),
+            SessionMode::RoomLobby(lobby) => {
+                let out = lobby.step(dt);
+                if !matches!(out, RoomLobbyOutcome::None) {
+                    room_outcome = Some(out);
+                }
             }
             SessionMode::InGame(game) => {
+                game.set_perf_tier(&self.perf);
                 self.acc += dt;
                 let mut guard = 0;
                 let mut total = StepOutcome::default();
@@ -758,9 +748,10 @@ impl GameSession {
                         total.updated_gfx = out.updated_gfx;
                     }
                     total.eject_to_cd |= out.eject_to_cd;
+                    total.open_coop_rooms |= out.open_coop_rooms;
                     self.acc -= STEP;
                     guard += 1;
-                    if total.eject_to_cd {
+                    if total.eject_to_cd || total.open_coop_rooms {
                         break;
                     }
                 }
@@ -769,6 +760,7 @@ impl GameSession {
                 }
                 pending_out = Some(total);
             }
+            SessionMode::CoopMatch(_) => coop_exit_to_lobby = self.step_coop_match(dt),
         }
 
         if skip_boot {
@@ -779,6 +771,21 @@ impl GameSession {
         }
         if let Some(out) = pending_out {
             self.apply_outcome(out);
+        }
+        if let Some(rout) = room_outcome {
+            match rout {
+                RoomLobbyOutcome::CloseToDeck => self.eject_to_cd(),
+                RoomLobbyOutcome::LaunchMatch(payload) => {
+                    let coop = CoopMatchSession::from_launch(payload, &self.save);
+                    self.acc = 0.0;
+                    self.input = InputState::default();
+                    self.mode = SessionMode::CoopMatch(Box::new(coop));
+                }
+                RoomLobbyOutcome::None => {}
+            }
+        }
+        if let Some((room, stay_in_room)) = coop_exit_to_lobby {
+            self.finalize_coop_exit(room, stay_in_room);
         }
 
         std::mem::take(&mut self.audio_queue)
@@ -795,12 +802,21 @@ impl GameSession {
                 cd.render(&mut self.fb, &mut self.buttons, &self.save);
                 true
             }
+            SessionMode::RoomLobby(lobby) => {
+                lobby.render(&mut self.fb, &mut self.buttons);
+                false
+            }
             SessionMode::InGame(game) => {
                 game.render(&mut self.fb, &mut self.buttons, self.show_touch);
                 game.wants_shell_bloom()
             }
+            SessionMode::CoopMatch(coop) => {
+                coop.cart.render(&mut self.fb, &mut self.buttons, self.show_touch);
+                coop.cart.wants_shell_bloom()
+            }
         };
-        if shell_bloom && self.save.gfx.bloom {
+        let eff_bloom = self.perf.effective_gfx(&self.save.gfx).bloom;
+        if shell_bloom && eff_bloom {
             apply_emissive_bloom(&mut self.fb, &mut self.bloom, 0.55);
         }
         if let Some(cl) = &self.changelog_menu {
@@ -814,75 +830,5 @@ impl GameSession {
             draw_touch_overlay(&mut self.fb, &touch, &self.touch_visual, None);
         }
         &self.fb.pixels
-    }
-}
-
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]
-mod tests {
-    use super::*;
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn controls_persist_independently_per_game() {
-        let mut save = SaveData::default();
-        save.controls_for_disc_mut("pixel-raid").keys.fire = ControlKey::F;
-        save.controls_for_disc_mut("pixel-raid").touch.swap_left_right_sides();
-
-        // Astro Viper stays at its own independent defaults!
-        let pr = save.controls_for_disc("pixel-raid");
-        let av = save.controls_for_disc("astro-viper");
-        assert_eq!(pr.keys.fire, ControlKey::F);
-        assert_eq!(av.keys.fire, ControlKey::J);
-        assert!(pr.touch.stick.x > 300.0);
-        assert!(av.touch.stick.x < 120.0);
-
-        // JSON roundtrip preserves custom bindings & touch layout
-        let json = serde_json::to_string(&save).unwrap();
-        let reloaded: SaveData = serde_json::from_str(&json).unwrap();
-        assert_eq!(reloaded.controls_for_disc("pixel-raid"), pr);
-        assert_eq!(reloaded.controls_for_disc("astro-viper"), av);
-    }
-
-    #[test]
-    fn load_save_migrates_legacy_without_overwriting_primary() {
-        let base = std::env::temp_dir().join(format!("funtime-save-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let legacy_dir = base.join("legacy");
-        let primary_dir = base.join("Funtime").join("data");
-        std::fs::create_dir_all(&legacy_dir).unwrap();
-
-        let legacy_file = legacy_dir.join("save.json");
-        let primary_file = primary_dir.join("save.json");
-
-        let old = SaveData {
-            hi: 9900,
-            muted: true,
-            gfx: GfxSettings::default(),
-            last_disc: 1,
-            controls: BTreeMap::new(),
-        };
-        std::fs::write(&legacy_file, serde_json::to_string(&old).unwrap()).unwrap();
-
-        // First load migrates legacy save to new Funtime data path
-        let loaded = load_save_from_paths(Some(&primary_file), Some(&legacy_file));
-        assert_eq!(loaded.hi, 9900);
-        assert!(loaded.muted);
-        assert_eq!(loaded.last_disc, 1);
-        assert!(primary_file.exists());
-
-        // Subsequent updates in primary are never overwritten by legacy
-        let newer = SaveData {
-            hi: 15400,
-            muted: false,
-            gfx: GfxSettings::default(),
-            last_disc: 0,
-            controls: BTreeMap::new(),
-        };
-        std::fs::write(&primary_file, serde_json::to_string(&newer).unwrap()).unwrap();
-        let reloaded = load_save_from_paths(Some(&primary_file), Some(&legacy_file));
-        assert_eq!(reloaded.hi, 15400);
-        assert!(!reloaded.muted);
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 }

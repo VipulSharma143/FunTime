@@ -3,14 +3,15 @@ pub use crate::config::DISC;
 use crate::engine::Game;
 use crate::renderer::{FrameBuffer, HitButton, SoftwareRenderer, UiAction};
 use funtime_common::{
-    ArcadeGame, AudioEvent, DiscInfo, GfxSettings, Hotkey, InputState, Mode, NavKey, SaveData,
-    StepOutcome,
+    ArcadeGame, AudioEvent, DiscInfo, GfxSettings, Hotkey, InputState, Mode, NavKey,
+    PerformanceGovernor, SaveData, StepOutcome,
 };
 
 pub struct PixelRaidCartridge {
     pub game: Game,
     pub renderer: SoftwareRenderer,
     pub gfx: GfxSettings,
+    eff_gfx: Option<GfxSettings>,
     last_hi: i32,
     last_muted: bool,
 }
@@ -24,6 +25,7 @@ impl PixelRaidCartridge {
             game,
             renderer: SoftwareRenderer::new(false),
             gfx: saved.gfx.clone(),
+            eff_gfx: None,
             last_hi,
             last_muted,
         }
@@ -31,7 +33,7 @@ impl PixelRaidCartridge {
 
     fn flush_events_and_sync(&mut self, out: &mut StepOutcome) {
         out.audio_events.extend(self.game.take_audio_events());
-        if self.game.hi != self.last_hi {
+        if !self.game.is_coop && self.game.hi != self.last_hi {
             self.last_hi = self.game.hi;
             out.updated_hi = Some(self.game.hi);
         }
@@ -61,8 +63,13 @@ impl ArcadeGame for PixelRaidCartridge {
         self.renderer.show_touch = show_touch;
         let hud = self.game.hud_state();
         let snap = self.game.render_snapshot();
+        let render_gfx = if self.renderer.gfx_open {
+            &self.gfx
+        } else {
+            self.eff_gfx.as_ref().unwrap_or(&self.gfx)
+        };
         self.renderer
-            .render(&snap, &hud, &self.gfx, self.game.stage_summary.as_ref());
+            .render(&snap, &hud, render_gfx, self.game.stage_summary.as_ref());
         fb.pixels.copy_from_slice(self.renderer.frame());
         buttons.extend_from_slice(&self.renderer.buttons);
     }
@@ -217,6 +224,11 @@ impl ArcadeGame for PixelRaidCartridge {
                 out.eject_to_cd = true;
                 return true;
             }
+            UiAction::OpenCoopRooms => {
+                out.audio_events.push(AudioEvent::StopMusic);
+                out.open_coop_rooms = true;
+                return true;
+            }
             UiAction::CycleWeapon => {
                 if self.is_playing() {
                     self.game.cycle_weapon();
@@ -248,5 +260,14 @@ impl ArcadeGame for PixelRaidCartridge {
 
     fn wants_shell_bloom(&self) -> bool {
         false
+    }
+
+    fn set_perf_tier(&mut self, gov: &PerformanceGovernor) {
+        self.game.max_particles_cap = gov.max_particles_budget();
+        if gov.is_low_end_active() {
+            self.eff_gfx = Some(gov.effective_gfx(&self.gfx));
+        } else {
+            self.eff_gfx = None;
+        }
     }
 }

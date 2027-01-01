@@ -45,6 +45,8 @@ pub enum UiAction {
     ChangelogPrev,
     ChangelogNext,
     CycleWeapon,
+    OpenCoopRooms,
+    RoomUiAction(u8),
 }
 
 #[derive(Debug, Clone, Copy)]

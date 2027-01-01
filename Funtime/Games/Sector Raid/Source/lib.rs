@@ -13,6 +13,7 @@ pub(crate) use config::{constants, types};
 pub(crate) use funtime_utilities::rng;
 
 pub use cartridge::{create, PixelRaidCartridge};
+pub use config::types::SectorRaidNetState;
 pub use config::DISC;
 pub use engine::Game;
 pub use renderer::SoftwareRenderer;

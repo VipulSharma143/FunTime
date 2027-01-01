@@ -144,6 +144,20 @@ pub fn poll_tui_events(
                     continue;
                 }
 
+                if session.is_text_input_active() {
+                    if is_press {
+                        match k.code {
+                            KeyCode::Esc | KeyCode::Enter => {
+                                session.on_nav(NavKey::Confirm);
+                            }
+                            KeyCode::Backspace => session.on_text_backspace(),
+                            KeyCode::Char(c) => session.on_text_char(c),
+                            _ => {}
+                        }
+                    }
+                    continue;
+                }
+
                 if is_press {
                     match k.code {
                         KeyCode::Char('q') | KeyCode::Char('Q') if !session.is_controls_open() => {

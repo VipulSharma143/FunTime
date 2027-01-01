@@ -1,11 +1,16 @@
 use crate::constants::{BossKind, EnemyKind, PickupKind, WeaponKind};
 pub use funtime_common::{
     AdaptiveDifficulty, AudioEvent, DifficultyProfile, DifficultyTier, GfxSettings, HudState,
-    HudVfx, InputState, Mode, Preset, StageSummary, TimeMode, WeatherMode,
+    HudVfx, InputState, Mode, PlayerAvatar, Preset, RoomPlayerMeta, StageSummary, TimeMode,
+    WeatherMode, MAX_HP, MAX_LIVES, START_HP, START_LIVES,
 };
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerState {
+    pub slot: u8,
+    pub name: String,
+    pub avatar: PlayerAvatar,
     pub x: f32,
     pub y: f32,
     pub w: f32,
@@ -20,9 +25,16 @@ pub struct PlayerState {
     pub jump_held: bool,
     pub drop_t: f32,
     pub prev_down: bool,
+    pub prev_jump: bool,
+    pub jump_queued: bool,
+    pub input: InputState,
     pub aim_x: i8,
     pub aim_y: i8,
     pub hp: i32,
+    pub lives: i32,
+    #[serde(skip)]
+    pub hud_vfx: HudVfx,
+    pub score: i32,
     pub invuln: f32,
     pub shield: bool,
     pub weapon: WeaponKind,
@@ -34,12 +46,21 @@ pub struct PlayerState {
     pub muzzle: f32,
     pub dead: bool,
     pub dead_t: f32,
+    pub eliminated: bool,
     pub spawn_x: f32,
     pub spawn_y: f32,
     pub has_cp: bool,
+    pub next_life_at: i32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+impl PlayerState {
+    #[inline]
+    pub fn is_alive_on_field(&self) -> bool {
+        !self.eliminated && !self.dead
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EnemyAnimState {
     Idle,
     Move,
@@ -51,7 +72,7 @@ pub enum EnemyAnimState {
     Dead,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BossState {
     Enter,
     Move,
@@ -64,13 +85,13 @@ pub enum BossState {
     Dead,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EntityKind {
     Enemy(EnemyKind),
     Boss(BossKind),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Enemy {
     pub id: u32,
     pub kind: EntityKind,
@@ -115,7 +136,7 @@ pub struct Enemy {
     pub shots: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BulletKind {
     Pulse,
     Spread,
@@ -131,7 +152,7 @@ pub enum BulletKind {
     Mine,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bullet {
     pub x: f32,
     pub y: f32,
@@ -142,17 +163,19 @@ pub struct Bullet {
     pub life: f32,
     pub dmg: f32,
     pub friendly: bool,
+    pub owner_slot: u8,
     pub kind: BulletKind,
     pub color: u32,
     pub core: u32,
     pub pierce: i32,
+    #[serde(skip)]
     pub hits: Vec<u32>,
     pub t: f32,
     pub grav: f32,
     pub grazed: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ParticleShape {
     Sq,
     Shard,
@@ -160,7 +183,7 @@ pub enum ParticleShape {
     Plus,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Particle {
     pub x: f32,
     pub y: f32,
@@ -174,7 +197,7 @@ pub struct Particle {
     pub shape: ParticleShape,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Floater {
     pub x: f32,
     pub y: f32,
@@ -183,7 +206,7 @@ pub struct Floater {
     pub color: u32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Pickup {
     pub x: f32,
     pub y: f32,
@@ -200,7 +223,7 @@ pub struct Pickup {
     pub collected: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Portal {
     pub x: f32,
     pub y: f32,
@@ -208,4 +231,37 @@ pub struct Portal {
     pub h: f32,
     pub active: bool,
     pub t: f32,
+}
+
+/// Complete authoritative match snapshot transmitted by Host to Players 2-4 over WebSocket.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SectorRaidNetState {
+    pub mode: Mode,
+    pub stage: i32,
+    pub seed: u32,
+    pub complexity: f32,
+    pub time: f32,
+    pub stage_time: f32,
+    pub cam_x: f32,
+    pub score: i32,
+    pub arena_locked: bool,
+    pub arena_x: f32,
+    pub boss_intro: f32,
+    pub shake: f32,
+    pub flash: f32,
+    pub stage_clear_t: f32,
+    pub demo_t: f32,
+    pub difficulty_tier: DifficultyTier,
+    pub player_count: usize,
+    pub stage_summary: Option<StageSummary>,
+    pub player: PlayerState,
+    pub extra_players: Vec<PlayerState>,
+    pub enemies: Vec<Enemy>,
+    pub bullets: Vec<Bullet>,
+    pub particles: Vec<Particle>,
+    pub floaters: Vec<Floater>,
+    pub pickups: Vec<Pickup>,
+    pub portal: Option<Portal>,
+    pub boss: Option<Enemy>,
+    pub audio_events: Vec<AudioEvent>,
 }

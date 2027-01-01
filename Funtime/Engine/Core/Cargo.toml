@@ -2,7 +2,11 @@
 name = "funtime_core"
 version.workspace = true
 edition.workspace = true
-description = "Funtime Engine Core: console boot, CD player menu, game catalog, session & controls"
+description = "Funtime Engine Core: console boot, CD player menu, multiplayer lobby, catalog & session"
+
+[[example]]
+name = "render_showcase"
+path = "showcase/render_showcase.rs"
 
 [dependencies]
 funtime_utilities = { path = "../Utilities" }

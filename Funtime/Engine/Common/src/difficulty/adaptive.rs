@@ -1,307 +1,17 @@
 use serde::{Deserialize, Serialize};
 
-/// Six internal difficulty tiers managed automatically by the Adaptive Difficulty Engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[repr(u8)]
-pub enum DifficultyTier {
-    Beginner = 0,
-    Easy = 1,
-    Normal = 2,
-    Challenging = 3,
-    Hard = 4,
-    Expert = 5,
-}
-
-impl DifficultyTier {
-    pub fn from_skill(skill: f32) -> Self {
-        let s = skill.clamp(0.0, 1.0);
-        if s < 0.18 {
-            DifficultyTier::Beginner
-        } else if s < 0.34 {
-            DifficultyTier::Easy
-        } else if s < 0.52 {
-            DifficultyTier::Normal
-        } else if s < 0.70 {
-            DifficultyTier::Challenging
-        } else if s < 0.86 {
-            DifficultyTier::Hard
-        } else {
-            DifficultyTier::Expert
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            DifficultyTier::Beginner => "BEGINNER",
-            DifficultyTier::Easy => "EASY",
-            DifficultyTier::Normal => "NORMAL",
-            DifficultyTier::Challenging => "CHALLENGING",
-            DifficultyTier::Hard => "HARD",
-            DifficultyTier::Expert => "EXPERT",
-        }
-    }
-
-    #[inline]
-    pub fn as_index(self) -> u8 {
-        self as u8
-    }
-
-    pub fn from_index(idx: u8) -> Self {
-        match idx {
-            0 => DifficultyTier::Beginner,
-            1 => DifficultyTier::Easy,
-            2 => DifficultyTier::Normal,
-            3 => DifficultyTier::Challenging,
-            4 => DifficultyTier::Hard,
-            _ => DifficultyTier::Expert,
-        }
-    }
-}
-
-/// Snapshot of tracked player performance counters across active play.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
-pub struct PerformanceMetrics {
-    pub deaths: u32,
-    pub consecutive_deaths: u32,
-    pub failed_attempts: u32,
-    pub levels_completed: u32,
-    pub level_time: f32,
-    pub expected_level_time: f32,
-    pub hp_ratio: f32,
-    pub damage_taken: u32,
-    pub damage_dealt: f32,
-    pub shots_fired: u32,
-    pub shots_hit: u32,
-    pub enemies_defeated: u32,
-    pub attacks_dodged: u32,
-}
-
-impl PerformanceMetrics {
-    pub fn accuracy(&self) -> f32 {
-        if self.shots_fired == 0 {
-            0.5
-        } else {
-            (self.shots_hit as f32 / self.shots_fired as f32).clamp(0.0, 1.0)
-        }
-    }
-
-    pub fn evasion_rating(&self) -> f32 {
-        let total = self.attacks_dodged + self.damage_taken;
-        if total == 0 {
-            0.5
-        } else {
-            (self.attacks_dodged as f32 / total as f32).clamp(0.0, 1.0)
-        }
-    }
-
-    pub fn struggle_ratio(&self) -> f32 {
-        let total = self.failed_attempts + self.levels_completed;
-        if total == 0 {
-            0.0
-        } else {
-            (self.failed_attempts as f32 / total as f32).clamp(0.0, 1.0)
-        }
-    }
-
-    /// Composite skill estimate `[0.0, 1.0]` combining combat efficiency, evasion, clear pace & survival.
-    pub fn combat_score(&self) -> f32 {
-        let acc = self.accuracy();
-        let eva = self.evasion_rating();
-        let deal_ratio = (self.damage_dealt / (self.damage_dealt + (self.damage_taken as f32 * 4.0) + 1.0)).clamp(0.0, 1.0);
-        let speed_score = if self.expected_level_time > 1.0 && self.level_time > 0.1 {
-            (self.expected_level_time / self.level_time).clamp(0.5, 1.5) - 0.5
-        } else {
-            0.5
-        };
-        let fail_penalty = self.struggle_ratio() * 0.25 + (self.consecutive_deaths.min(3) as f32) * 0.10;
-        (acc * 0.26 + eva * 0.28 + deal_ratio * 0.28 + speed_score * 0.18 - fail_penalty).clamp(0.0, 1.0)
-    }
-}
-
-/// Cached per-phase tuning multipliers and shared AI helpers consumed by both games.
-///
-/// NOTE: Adaptive difficulty adjusts enemy AI, spawning, projectile speeds, volley counts,
-/// encounter composition, and telegraphs. It NEVER increases player health above 3.
-#[derive(Debug, Clone, Copy)]
-pub struct DifficultyProfile {
-    pub tier: DifficultyTier,
-    pub skill: f32,
-    pub spawn_cap_mul: f32,
-    pub spawn_interval_mul: f32,
-    pub enemy_hp_mul: f32,
-    pub fire_cooldown_mul: f32,
-    pub projectile_speed_mul: f32,
-    pub move_speed_mul: f32,
-    pub aim_lead: f32,
-    pub volley_factor: f32,
-    pub encounter_complexity: f32,
-    pub max_simultaneous_attackers: usize,
-    pub allow_rear_ambush: bool,
-    pub flank_chance: f32,
-    pub special_aggression: f32,
-    pub boss_hp_mul: f32,
-    pub boss_telegraph_mul: f32,
-    pub drop_bonus: f32,
-    pub breather_active: bool,
-}
-
-impl DifficultyProfile {
-    fn from_state(
-        tier: DifficultyTier,
-        skill: f32,
-        hp_ratio: f32,
-        breather_t: f32,
-        streak_deaths: u32,
-    ) -> Self {
-        let s = skill.clamp(0.0, 1.0);
-        let lerp = |a: f32, b: f32| a + (b - a) * s;
-
-        let mut spawn_cap_mul = lerp(0.50, 1.20);
-        let mut spawn_interval_mul = lerp(1.75, 0.76);
-        let enemy_hp_mul = lerp(0.80, 1.20);
-        let mut fire_cooldown_mul = lerp(1.65, 0.76);
-        let projectile_speed_mul = lerp(0.75, 1.16);
-        let move_speed_mul = lerp(0.80, 1.15);
-        let aim_lead = ((s - 0.16) / 0.80).clamp(0.0, 1.0);
-        let volley_factor = lerp(0.50, 1.40);
-        let encounter_complexity = s;
-        let special_aggression = lerp(0.30, 1.0);
-        let boss_hp_mul = lerp(0.80, 1.18);
-        let mut boss_telegraph_mul = lerp(1.40, 0.86);
-
-        let mut max_simultaneous_attackers = match tier {
-            DifficultyTier::Beginner => 1,
-            DifficultyTier::Easy => 2,
-            DifficultyTier::Normal => 2,
-            DifficultyTier::Challenging => 3,
-            DifficultyTier::Hard => 3,
-            DifficultyTier::Expert => 4,
-        };
-        let mut allow_rear_ambush = tier >= DifficultyTier::Normal;
-        let mut flank_chance = match tier {
-            DifficultyTier::Beginner => 0.0,
-            DifficultyTier::Easy => 0.10,
-            DifficultyTier::Normal => 0.28,
-            DifficultyTier::Challenging => 0.48,
-            DifficultyTier::Hard => 0.68,
-            DifficultyTier::Expert => 0.85,
-        };
-
-        // Respawn/restart breather temporarily reduces aggression & blocks rear surprises.
-        let breather_active = breather_t > 0.0;
-        if breather_active {
-            spawn_cap_mul *= 0.70;
-            spawn_interval_mul *= 1.50;
-            fire_cooldown_mul *= 1.40;
-            boss_telegraph_mul *= 1.20;
-            max_simultaneous_attackers = 1;
-            allow_rear_ambush = false;
-            flank_chance = 0.0;
-        }
-
-        // Dynamic drop assist for utility upgrades & shields when injured or struggling.
-        let low_hp_boost = if hp_ratio <= 0.35 {
-            0.16
-        } else if hp_ratio <= 0.68 {
-            0.07
-        } else {
-            0.0
-        };
-        let tier_boost = match tier {
-            DifficultyTier::Beginner => 0.14,
-            DifficultyTier::Easy => 0.09,
-            DifficultyTier::Normal => 0.03,
-            _ => 0.0,
-        };
-        let struggle_boost = (streak_deaths as f32 * 0.06).min(0.16);
-        let drop_bonus = (low_hp_boost + tier_boost + struggle_boost).min(0.35);
-
-        Self {
-            tier,
-            skill: s,
-            spawn_cap_mul,
-            spawn_interval_mul,
-            enemy_hp_mul,
-            fire_cooldown_mul,
-            projectile_speed_mul,
-            move_speed_mul,
-            aim_lead,
-            volley_factor,
-            encounter_complexity,
-            max_simultaneous_attackers,
-            allow_rear_ambush,
-            flank_chance,
-            special_aggression,
-            boss_hp_mul,
-            boss_telegraph_mul,
-            drop_bonus,
-            breather_active,
-        }
-    }
-
-    /// Computes predicted target aim point using player velocity scaled by `aim_lead`.
-    /// At `Beginner` (`aim_lead == 0.0`), returns exact `(target_x, target_y)` with no prediction.
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub fn lead_target(
-        &self,
-        shooter_x: f32,
-        shooter_y: f32,
-        target_x: f32,
-        target_y: f32,
-        target_vx: f32,
-        target_vy: f32,
-        proj_speed: f32,
-    ) -> (f32, f32) {
-        if self.aim_lead <= 0.02 || proj_speed <= 1.0 {
-            return (target_x, target_y);
-        }
-        let dist = (target_x - shooter_x).hypot(target_y - shooter_y);
-        let travel_t = (dist / proj_speed).min(0.42) * self.aim_lead * 0.65;
-        (target_x + target_vx * travel_t, target_y + target_vy * travel_t)
-    }
-
-    /// Scales an enemy volley/burst size according to current difficulty while preserving `[min_c, max_c]`.
-    #[inline]
-    pub fn volley_count(&self, normal_count: usize, min_count: usize, max_count: usize) -> usize {
-        if self.breather_active {
-            return min_count.max(1);
-        }
-        ((normal_count as f32) * self.volley_factor)
-            .round()
-            .clamp(min_count as f32, max_count as f32) as usize
-    }
-
-    /// Scales enemy movement velocity smoothly by difficulty.
-    #[inline]
-    pub fn effective_speed(&self, base_speed: f32) -> f32 {
-        base_speed * self.move_speed_mul
-    }
-
-    /// Scales enemy cooldown between actions/shots cleanly.
-    #[inline]
-    pub fn scale_cooldown(&self, base_cd: f32, min_cd: f32) -> f32 {
-        (base_cd * self.fire_cooldown_mul).max(min_cd)
-    }
-
-    /// Scales spawn interval smoothly.
-    #[inline]
-    pub fn scale_interval(&self, base_interval: f32, min_interval: f32) -> f32 {
-        (base_interval * self.spawn_interval_mul).max(min_interval)
-    }
-}
+use super::metrics::{DifficultyTier, PerformanceMetrics};
+use super::profile::DifficultyProfile;
 
 /// Shared, zero-allocation Adaptive Difficulty Engine.
-///
-/// Tracks multi-factor player performance in rolling evaluation windows with cooldowns
-/// so difficulty adapts smoothly between `Beginner` and `Expert` without erratic swings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdaptiveDifficulty {
     skill: f32,
     tier: DifficultyTier,
+    #[serde(default = "default_player_count")]
+    player_count: usize,
     pub metrics: PerformanceMetrics,
 
-    // Rolling evaluation window accumulators (reset every EVAL_INTERVAL_SEC)
     win_time: f32,
     win_shots_fired: u32,
     win_shots_hit: u32,
@@ -311,13 +21,16 @@ pub struct AdaptiveDifficulty {
     win_dodges: u32,
     stage_deaths: u32,
 
-    // Anti-oscillation cooldowns & mercy timers
     tier_cooldown: f32,
     breather_timer: f32,
 }
 
+fn default_player_count() -> usize {
+    1
+}
+
 const EVAL_INTERVAL_SEC: f32 = 4.0;
-const INITIAL_SKILL: f32 = 0.12; // Starts comfortably approachable at Beginner
+const INITIAL_SKILL: f32 = 0.12;
 
 impl Default for AdaptiveDifficulty {
     fn default() -> Self {
@@ -330,6 +43,7 @@ impl AdaptiveDifficulty {
         Self {
             skill: INITIAL_SKILL,
             tier: DifficultyTier::from_skill(INITIAL_SKILL),
+            player_count: 1,
             metrics: PerformanceMetrics {
                 hp_ratio: 1.0,
                 expected_level_time: 60.0,
@@ -346,6 +60,16 @@ impl AdaptiveDifficulty {
             tier_cooldown: 0.0,
             breather_timer: 0.0,
         }
+    }
+
+    #[inline]
+    pub fn player_count(&self) -> usize {
+        self.player_count
+    }
+
+    #[inline]
+    pub fn set_player_count(&mut self, count: usize) {
+        self.player_count = count.clamp(1, 4);
     }
 
     #[inline]
@@ -368,13 +92,13 @@ impl AdaptiveDifficulty {
         DifficultyProfile::from_state(
             self.tier,
             self.skill,
+            self.player_count,
             self.metrics.hp_ratio,
             self.breather_timer,
             self.metrics.consecutive_deaths,
         )
     }
 
-    /// Starts a new stage/wave while preserving learned player skill and struggle assistance.
     pub fn begin_stage(&mut self, expected_time: f32, hp_ratio: f32) {
         self.metrics.level_time = 0.0;
         self.metrics.expected_level_time = expected_time.max(15.0);
@@ -382,8 +106,13 @@ impl AdaptiveDifficulty {
         self.stage_deaths = 0;
         self.reset_window();
         if self.metrics.consecutive_deaths > 0 || self.tier <= DifficultyTier::Easy {
-            self.breather_timer = self.breather_timer.max(2.4);
+            self.breather_timer = self.breather_timer.max(if self.player_count > 1 { 1.4 } else { 2.4 });
         }
+    }
+
+    pub fn begin_stage_with_players(&mut self, expected_time: f32, hp_ratio: f32, player_count: usize) {
+        self.set_player_count(player_count);
+        self.begin_stage(expected_time, hp_ratio);
     }
 
     #[inline]
@@ -420,7 +149,6 @@ impl AdaptiveDifficulty {
         self.metrics.hp_ratio = remaining_hp_ratio.clamp(0.0, 1.0);
     }
 
-    /// Called when the player loses a life or dies cleanly mid-stage.
     pub fn record_player_death(&mut self) {
         self.metrics.deaths = self.metrics.deaths.saturating_add(1);
         self.metrics.consecutive_deaths = self.metrics.consecutive_deaths.saturating_add(1);
@@ -432,7 +160,6 @@ impl AdaptiveDifficulty {
         self.reset_window();
     }
 
-    /// Called when the player runs out of lives or retries a level after failing.
     pub fn record_attempt_failed(&mut self) {
         self.metrics.failed_attempts = self.metrics.failed_attempts.saturating_add(1);
         self.metrics.consecutive_deaths = self.metrics.consecutive_deaths.saturating_add(1);
@@ -442,7 +169,6 @@ impl AdaptiveDifficulty {
         self.reset_window();
     }
 
-    /// Called when a stage or wave is cleared successfully.
     pub fn record_stage_clear(&mut self, hp_ratio: f32) {
         self.metrics.levels_completed = self.metrics.levels_completed.saturating_add(1);
         self.metrics.hp_ratio = hp_ratio.clamp(0.0, 1.0);
@@ -465,7 +191,6 @@ impl AdaptiveDifficulty {
         self.reset_window();
     }
 
-    /// Lightweight per-frame update; evaluates performance once per `EVAL_INTERVAL_SEC`.
     pub fn tick(&mut self, dt: f32, hp_ratio: f32) {
         self.metrics.level_time += dt;
         self.metrics.hp_ratio = hp_ratio.clamp(0.0, 1.0);
@@ -521,7 +246,6 @@ impl AdaptiveDifficulty {
             delta -= 0.06 * (self.win_damage_taken.min(4) as f32 * 0.5);
         }
 
-        // Factor overall combat rating softly as gentle bias when struggle ratio rises
         if self.metrics.struggle_ratio() >= 0.5 && delta > 0.0 {
             delta *= 0.65;
         }
@@ -585,14 +309,12 @@ mod tests {
         assert!(diff.profile().spawn_cap_mul < 0.70);
         assert!(!diff.profile().allow_rear_ambush);
 
-        // Single lucky kill or shot should NOT immediately jump tiers
         diff.record_shot_fired();
         diff.record_shot_hit(2.0);
         diff.record_enemy_defeated();
         diff.tick(1.0, 1.0);
         assert_eq!(diff.tier(), DifficultyTier::Beginner);
 
-        // Sustained strong performance climbs smoothly one step at a time
         let mut observed_tiers = vec![diff.tier()];
         for sec in 0..80 {
             if sec % 2 == 0 {
@@ -604,10 +326,7 @@ mod tests {
             diff.tick(1.0, 1.0);
             let t = diff.tier();
             if *observed_tiers.last().unwrap() != t {
-                assert!(
-                    t.as_index() <= observed_tiers.last().unwrap().as_index() + 1,
-                    "Tier must climb smoothly by at most 1 step"
-                );
+                assert!(t.as_index() <= observed_tiers.last().unwrap().as_index() + 1);
                 observed_tiers.push(t);
             }
         }
@@ -670,6 +389,27 @@ mod tests {
         }
         let prof_high = beginner.profile();
         let (tx, _) = prof_high.lead_target(10.0, 10.0, 100.0, 100.0, 120.0, 0.0, 200.0);
-        assert!(tx > 105.0, "High difficulty should lead moving targets");
+        assert!(tx > 105.0);
+    }
+
+    #[test]
+    fn scales_difficulty_smoothly_across_1_2_3_and_4_players() {
+        let mut diff = AdaptiveDifficulty::new();
+        diff.begin_stage_with_players(60.0, 1.0, 1);
+        let p1 = diff.profile();
+        diff.set_player_count(2);
+        let p2 = diff.profile();
+        diff.set_player_count(3);
+        let p3 = diff.profile();
+        diff.set_player_count(4);
+        let p4 = diff.profile();
+
+        assert_eq!(p1.player_count, 1);
+        assert_eq!(p4.player_count, 4);
+        assert!(p1.enemy_hp_mul < p2.enemy_hp_mul && p2.enemy_hp_mul < p3.enemy_hp_mul && p3.enemy_hp_mul < p4.enemy_hp_mul);
+        assert!(p1.boss_hp_mul < p2.boss_hp_mul && p2.boss_hp_mul < p3.boss_hp_mul && p3.boss_hp_mul < p4.boss_hp_mul);
+        assert!(p1.spawn_cap_mul < p2.spawn_cap_mul && p2.spawn_cap_mul < p3.spawn_cap_mul && p3.spawn_cap_mul < p4.spawn_cap_mul);
+        assert!(p1.spawn_interval_mul > p2.spawn_interval_mul && p2.spawn_interval_mul > p3.spawn_interval_mul && p3.spawn_interval_mul > p4.spawn_interval_mul);
+        assert!(p1.volley_factor < p2.volley_factor && p2.volley_factor < p3.volley_factor && p3.volley_factor < p4.volley_factor);
     }
 }

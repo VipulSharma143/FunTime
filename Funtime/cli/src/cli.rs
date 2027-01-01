@@ -20,6 +20,7 @@ pub fn print_help() {
            funtime launch            Launch Funtime desktop application\n  \
            funtime --terminal        Play Funtime inside this terminal (24-bit RGB)\n  \
            funtime --web             Serve & open the WebAssembly build in browser\n  \
+           funtime relay [--port N]  Start an ephemeral RAM-only multiplayer room relay\n  \
            funtime --no-audio        Combine with --terminal to mute audio\n  \
            funtime check-update      Check GitHub Releases for a newer version\n  \
            funtime update [--force]  Download, verify & install the latest release\n  \

@@ -203,22 +203,49 @@ impl CdPlayerUi {
         fb.fill_rect(rx + 8, ry + 114, rw - 16, 22, 0xFF11162B);
         draw_wrapped_text(fb, disc.controls_hint, rx + 12, ry + 119, 39, 9, 0xFF67E8F9);
 
-        // Transport bar: Prev | Play Disc | Next
+        // Transport bar: Prev | Play Disc | Co-op | Next
         let btn_y = ry + 148;
-        draw_deck_btn(fb, buttons, rx + 10, btn_y, 52, 24, "◄ PREV", 0xFF232946, 0xFFE2E8F0, UiAction::CdPrevDisc);
-        draw_deck_btn(
-            fb,
-            buttons,
-            rx + 68,
-            btn_y,
-            130,
-            24,
-            if launching { "SPINNING UP..." } else { "▶ PLAY DISC" },
-            disc.accent_color,
-            0xFF0B0814,
-            UiAction::CdLaunchDisc,
-        );
-        draw_deck_btn(fb, buttons, rx + 204, btn_y, 52, 24, "NEXT ►", 0xFF232946, 0xFFE2E8F0, UiAction::CdNextDisc);
+        draw_deck_btn(fb, buttons, rx + 10, btn_y, 44, 24, "◄ PREV", 0xFF232946, 0xFFE2E8F0, UiAction::CdPrevDisc);
+        if disc.id == "pixel-raid" {
+            draw_deck_btn(
+                fb,
+                buttons,
+                rx + 58,
+                btn_y,
+                82,
+                24,
+                if launching { "SPIN..." } else { "▶ SOLO" },
+                disc.accent_color,
+                0xFF0B0814,
+                UiAction::CdLaunchDisc,
+            );
+            draw_deck_btn(
+                fb,
+                buttons,
+                rx + 144,
+                btn_y,
+                64,
+                24,
+                "2-4P ROOM",
+                0xFF4DE2FF,
+                0xFF08060F,
+                UiAction::OpenCoopRooms,
+            );
+        } else {
+            draw_deck_btn(
+                fb,
+                buttons,
+                rx + 58,
+                btn_y,
+                150,
+                24,
+                if launching { "SPINNING UP..." } else { "▶ PLAY DISC" },
+                disc.accent_color,
+                0xFF0B0814,
+                UiAction::CdLaunchDisc,
+            );
+        }
+        draw_deck_btn(fb, buttons, rx + 212, btn_y, 44, 24, "NEXT ►", 0xFF232946, 0xFFE2E8F0, UiAction::CdNextDisc);
 
         // Bottom system guide
         fb.fill_rect(0, VIEW_H as i32 - 22, VIEW_W as i32, 22, 0xFF070914);

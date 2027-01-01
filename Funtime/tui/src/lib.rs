@@ -50,6 +50,10 @@ impl Drop for TermGuard {
     }
 }
 
+pub fn run_relay(port: u16) -> io::Result<()> {
+    funtime_core::net::run_relay_server(port)
+}
+
 pub fn run_tui(no_audio: bool) -> io::Result<()> {
     let _guard = TermGuard::enter()?;
     let seed = SystemTime::now()

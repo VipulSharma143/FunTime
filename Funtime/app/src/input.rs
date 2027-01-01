@@ -212,7 +212,40 @@ pub fn poll_app_input(session: &mut GameSession, vp: (f32, f32, f32, f32), state
 
     let touches_list = touches();
 
-    // 2. Touch & Joystick Layout Drag/Resize Editor
+    // 2. Text input mode for Room Card Lobby (Name, Room Code, Server Addr)
+    if session.is_text_input_active() {
+        while let Some(ch) = get_char_pressed() {
+            if ch == '\x08' || ch == '\x7f' {
+                session.on_text_backspace();
+            } else if ch == '\r' || ch == '\n' {
+                session.on_nav(NavKey::Confirm);
+            } else {
+                session.on_text_char(ch);
+            }
+        }
+        if is_key_pressed(KeyCode::Backspace) {
+            session.on_text_backspace();
+        }
+        if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::Enter) {
+            session.on_nav(NavKey::Confirm);
+        }
+        if is_mouse_button_pressed(MouseButton::Left) && touches_list.is_empty() {
+            let (mx, my) = mouse_position();
+            let (vx, vy) = to_virtual(mx, my, vp);
+            session.click_virtual(vx, vy);
+        }
+        for t in &touches_list {
+            if t.phase == TouchPhase::Started {
+                session.show_touch = true;
+                let (vx, vy) = to_virtual(t.position.x, t.position.y, vp);
+                session.click_virtual(vx, vy);
+            }
+        }
+        session.input = Default::default();
+        return;
+    }
+
+    // 2b. Touch & Joystick Layout Drag/Resize Editor
     if session.is_touch_editor_open() {
         if is_key_pressed(KeyCode::Escape) {
             session.close_controls();

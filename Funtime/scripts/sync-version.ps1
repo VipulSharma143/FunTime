@@ -86,10 +86,26 @@ if (Test-Path $CargoLockPath) {
     Write-Utf8NoBom $CargoLockPath $lock
 }
 
+# 4. Sync version hints in RELEASE.md and scripts/install.sh
+$ReleaseMdPath = Join-Path $RepoRoot "RELEASE.md"
+if (Test-Path $ReleaseMdPath) {
+    $rel = Read-Utf8 $ReleaseMdPath
+    $rel = [regex]::Replace($rel, '(sync-version\.(?:ps1|sh)\s+)\d+\.\d+\.\d+', "`${1}$ver")
+    Write-Utf8NoBom $ReleaseMdPath $rel
+}
+
+$InstallShPath = Join-Path $RepoRoot "scripts\install.sh"
+if (Test-Path $InstallShPath) {
+    $ish = Read-Utf8 $InstallShPath
+    $ish = [regex]::Replace($ish, '(\[--version v)\d+\.\d+\.\d+(\])', "`${1}$ver`${2}")
+    Write-Utf8NoBom $InstallShPath $ish
+}
+
 Write-Host "Synced Funtime version v$ver (Android versionCode=$verCode) across:"
 Write-Host "  - CHANGELOG.md"
 Write-Host "  - Funtime/Cargo.toml & Cargo.lock"
 Write-Host "  - Funtime/android/app/build.gradle"
+Write-Host "  - RELEASE.md & scripts/install.sh"
 Write-Host "  - Compiled automatically into Boot Screen, CD Deck, Game UI, TUI, and funtime CLI"
 
 if ($Rebuild) {

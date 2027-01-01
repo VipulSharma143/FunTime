@@ -116,6 +116,7 @@ jobs:
         run: |
           bash -n scripts/install.sh
           bash -n scripts/gen-release-manifest.sh
+          bash -n scripts/sync-changelog.sh
           bash -n Funtime/scripts/_env.sh
           bash -n Funtime/scripts/sync-version.sh
           bash -n Funtime/scripts/install-cli.sh

@@ -10,18 +10,30 @@
 
 `CHANGELOG.md` at the repository root is the single source of truth for releases:
 
-1. Bump the version in `CHANGELOG.md` (or run `sync-version.ps1` / `sync-version.sh`):
+1. Add a new version section at the top of `CHANGELOG.md` (or run `sync-version.ps1` / `sync-version.sh`), then run the automatic changelog sync script:
    ```powershell
-   .\Funtime\scripts\sync-version.ps1 0.0.9 -Notes "Summary of player-facing changes."
+   .\scripts\sync-changelog.ps1
    ```
    ```bash
-   bash Funtime/scripts/sync-version.sh 0.0.9 "Summary of player-facing changes."
+   bash scripts/sync-changelog.sh
    ```
-2. This automatically synchronizes:
+   Or watch `CHANGELOG.md` automatically on every save (`-Watch` / `--watch`) or install a Git pre-commit hook once (`-InstallHook` / `--install-hook`) so it runs and stages synced files automatically whenever `CHANGELOG.md` changes.
+
+2. Manual bump helper (if you don't want to write the heading yourself):
+   ```powershell
+   .\Funtime\scripts\sync-version.ps1 0.1.0 -Notes "Summary of player-facing changes."
+   ```
+   ```bash
+   bash Funtime/scripts/sync-version.sh 0.1.0 "Summary of player-facing changes."
+   ```
+3. When `CHANGELOG.md` changes, `sync-changelog` automatically updates and verifies:
    - `Funtime/Cargo.toml` (`[workspace.package].version`)
    - `Funtime/Cargo.lock` (local crate versions)
    - `Funtime/android/app/build.gradle` (`versionCode` & `versionName`)
-   - Compile-time versions shown inside Boot Screen, CD Deck, TUI, and `funtime version`
+   - `RELEASE.md` & `scripts/install.sh` version hints
+   - `Funtime/web/pixel_raid_app.wasm` (rebuilds so Web builds show updated notes & version)
+   - `tests::test_in_game_changelog_matches_app_version` (verifies in-game **NOTES** UI matches)
+   - If `CHANGELOG.md` has not changed and everything matches, `sync-changelog` exits immediately with nothing to do.
 
 3. Push to `main`:
    - If `v<version>` tag **already exists** on `origin`, CI validates tests (`test` job) and skips creating duplicate releases.

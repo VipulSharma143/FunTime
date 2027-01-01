@@ -1,5 +1,6 @@
 use funtime_utilities::FrameBuffer;
 
+use crate::perf::PerformanceGovernor;
 use crate::types::{AudioEvent, GfxSettings, InputState, SaveData};
 use crate::ui::{HitButton, UiAction};
 
@@ -53,6 +54,7 @@ pub struct StepOutcome {
     pub updated_muted: Option<bool>,
     pub updated_gfx: Option<GfxSettings>,
     pub eject_to_cd: bool,
+    pub open_coop_rooms: bool,
 }
 
 /// Pluggable interface implemented by every game playable from the CD Player library.
@@ -94,4 +96,6 @@ pub trait ArcadeGame {
     fn wants_shell_bloom(&self) -> bool {
         true
     }
+    /// Optional runtime quality scaling hint for low-end mobile / WebAssembly devices.
+    fn set_perf_tier(&mut self, _gov: &PerformanceGovernor) {}
 }

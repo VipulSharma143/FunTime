@@ -15,7 +15,7 @@ pub enum Mode {
     GameOver,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InputState {
     pub left: bool,
     pub right: bool,
@@ -47,7 +47,7 @@ pub struct HudState {
     pub checkpoint: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StageSummary {
     pub stage: i32,
     pub score: i32,
@@ -210,7 +210,7 @@ impl CreatureCategory {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AudioEvent {
     Start,
     Jump,

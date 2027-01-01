@@ -54,6 +54,18 @@ pub fn run_cli() {
         print_help();
         return;
     }
+    if matches!(first, Some("relay")) {
+        let port = args
+            .windows(2)
+            .find(|w| w[0] == "--port" || w[0] == "-p")
+            .and_then(|w| w[1].parse::<u16>().ok())
+            .unwrap_or(7788);
+        if let Err(e) = pixel_raid_tui::run_relay(port) {
+            eprintln!("Relay server error: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if matches!(first, Some("check-update")) {
         if let Err(e) = cmd_check_update(&dirs) {
             eprintln!("Error: {e}");

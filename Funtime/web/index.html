@@ -119,6 +119,67 @@
     </div>
     <script src="mq_js_bundle.js"></script>
     <script>
+      (function () {
+        let ws = null;
+        let state = 0; // 0=connecting, 1=open, 2=closed
+        let inbox = [];
+        let pendingFrame = null;
+        miniquad_add_plugin({
+          register_plugin: function (imp) {
+            imp.env.funtime_ws_connect = function (ptr, len) {
+              try {
+                if (ws) { try { ws.close(); } catch (_) {} }
+                inbox = [];
+                pendingFrame = null;
+                state = 0;
+                const url = UTF8ToString(ptr, len);
+                ws = new WebSocket(url);
+                ws.onopen = function () { state = 1; };
+                ws.onerror = function () { state = 2; };
+                ws.onclose = function () { state = 2; };
+                ws.onmessage = function (ev) {
+                  if (typeof ev.data === "string") {
+                    inbox.push(new TextEncoder().encode(ev.data));
+                  }
+                };
+                return 0;
+              } catch (e) {
+                state = -1;
+                return -1;
+              }
+            };
+            imp.env.funtime_ws_state = function () { return ws ? state : -1; };
+            imp.env.funtime_ws_send = function (ptr, len) {
+              if (!ws || state !== 1) return -1;
+              const txt = UTF8ToString(ptr, len);
+              ws.send(txt);
+              return 0;
+            };
+            imp.env.funtime_ws_pop_len = function () {
+              if (!pendingFrame && inbox.length > 0) pendingFrame = inbox.shift();
+              return pendingFrame ? pendingFrame.length : 0;
+            };
+            imp.env.funtime_ws_pop_copy = function (ptr, cap) {
+              if (!pendingFrame) return 0;
+              const n = Math.min(pendingFrame.length, cap);
+              const dst = new Uint8Array(wasm_memory.buffer, ptr, n);
+              dst.set(pendingFrame.subarray(0, n));
+              pendingFrame = null;
+              return n;
+            };
+            imp.env.funtime_ws_close = function () {
+              if (ws) { try { ws.close(); } catch (_) {} }
+              ws = null;
+              inbox = [];
+              pendingFrame = null;
+              state = -1;
+            };
+          },
+          version: 1,
+          name: "funtime_ws"
+        });
+      })();
+
       const canvas = document.getElementById("glcanvas");
       document.getElementById("fs-btn").addEventListener("click", () => {
         if (document.fullscreenElement) document.exitFullscreen();

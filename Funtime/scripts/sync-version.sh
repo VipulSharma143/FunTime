@@ -95,4 +95,17 @@ if [[ -f "$CARGO_LOCK" ]]; then
   mv "$TMP_LOCK" "$CARGO_LOCK"
 fi
 
-echo "Synced Funtime version v$VER (Android versionCode=$VER_CODE) across Cargo.toml, Cargo.lock, and android/app/build.gradle"
+# 4. Sync version hints in RELEASE.md and scripts/install.sh
+if [[ -f "$REPO_ROOT/RELEASE.md" ]]; then
+  TMP_REL="$(mktemp)"
+  sed -E "s/(sync-version\.(ps1|sh)[[:space:]]+)[0-9]+\.[0-9]+\.[0-9]+/\1$VER/g" "$REPO_ROOT/RELEASE.md" > "$TMP_REL"
+  mv "$TMP_REL" "$REPO_ROOT/RELEASE.md"
+fi
+
+if [[ -f "$REPO_ROOT/scripts/install.sh" ]]; then
+  TMP_ISH="$(mktemp)"
+  sed -E "s/(\[--version v)[0-9]+\.[0-9]+\.[0-9]+(\])/\1$VER\2/g" "$REPO_ROOT/scripts/install.sh" > "$TMP_ISH"
+  mv "$TMP_ISH" "$REPO_ROOT/scripts/install.sh"
+fi
+
+echo "Synced Funtime version v$VER (Android versionCode=$VER_CODE) across Cargo.toml, Cargo.lock, android/app/build.gradle, RELEASE.md, and scripts/install.sh"

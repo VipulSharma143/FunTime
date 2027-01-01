@@ -2,6 +2,18 @@
 
 All notable player-facing updates to **Funtime** are documented in this file.
 
+## [0.1.0] - 2027-01-01
+### Added
+- **2-to-4 Player Co-op Multiplayer (Sector Raid):** Team up with 2 to 4 players over Wi-Fi/LAN or a Relay Server using the new **MULTIPLAYER** Room Card browser and quick Room Codes.
+- **Custom Hero Avatars & Live Pilot Names:** Pick from 6 color-themed Hero Avatars (`Striker`, `Cobalt`, `Viper`, `Blaze`, `Volt`, `Shadow`) and set your own pilot name, shown live on all connected lobby screens and above teammates in combat.
+- **All-Ready Check Before Launch:** Missions wait in the lobby until 2 to 4 players are connected and everyone presses **READY**, so no teammate starts early.
+- **Co-op Lives, Spectator View & Team Difficulty Scaling:** Every teammate gets 3 hearts and 2-to-4 lives; eliminated players watch allies via Spectator Camera until revived on stage clear, while enemy and boss strength scales automatically for 2, 3, or 4 players.
+- **Instant Drop-In Rooms (Nothing Saved):** Multiplayer rooms, names, avatars, and co-op scores stay strictly in memory and never change your solo progress.
+
+### Improved
+- **Smoother Play on Older & Budget Devices:** Funtime now watches frame pacing automatically and dials back heavy effects and excess particles on slower phones, laptops, or Web browsers so controls stay crisp.
+- **Faster Rendering & Fluid Online Sync:** Pre-baked hero skins, faster lighting effects, smooth movement prediction between network updates, and lower background CPU/battery usage make co-op smoother everywhere.
+
 ## [0.0.9] - 2026-12-31
 ### Added
 - **Adaptive Difficulty Engine Improvements & Player Performance Tracking**: Upgraded the shared engine difficulty system with `PerformanceMetrics` tracking deaths, damage taken and dealt, enemies defeated, evasion rating, struggle ratio, and combat score to automatically adjust difficulty smoothly with cooldowns.

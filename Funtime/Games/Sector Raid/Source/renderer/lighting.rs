@@ -139,21 +139,23 @@ pub fn apply_lighting_and_weather(
         for_each_lamp_column(s.level, cam_i, |lx| {
             push_l(lights, (lx + 7) as f32, GROUND_Y - 40.0, 78.0, 0xFFFFC773, 0.68);
         });
-        if !s.player.dead {
-            if s.player.muzzle > 0.0 {
-                let ax = s.player.aim_x as f32;
-                let ay = s.player.aim_y as f32;
-                let len = (ax * ax + ay * ay).sqrt().max(1.0);
-                push_l(
-                    lights,
-                    s.player.x + s.player.w / 2.0 + (ax / len) * 11.0,
-                    s.player.y + 8.0 + (ay / len) * 11.0,
-                    62.0,
-                    0xFFFFD966,
-                    s.player.muzzle * 9.5,
-                );
+        for p in std::iter::once(s.player).chain(s.extra_players.iter()) {
+            if !p.dead && !p.eliminated {
+                if p.muzzle > 0.0 {
+                    let ax = p.aim_x as f32;
+                    let ay = p.aim_y as f32;
+                    let len = (ax * ax + ay * ay).sqrt().max(1.0);
+                    push_l(
+                        lights,
+                        p.x + p.w / 2.0 + (ax / len) * 11.0,
+                        p.y + 8.0 + (ay / len) * 11.0,
+                        62.0,
+                        0xFFFFD966,
+                        p.muzzle * 9.5,
+                    );
+                }
+                push_l(lights, p.x + p.w / 2.0, p.y + 4.0, 34.0, 0xFFCCD9FF, 0.28);
             }
-            push_l(lights, s.player.x + s.player.w / 2.0, s.player.y + 4.0, 34.0, 0xFFCCD9FF, 0.28);
         }
         for b in s.bullets {
             push_l(lights, b.x + b.w / 2.0, b.y + b.h / 2.0, if b.kind == BulletKind::Orb { 52.0 } else { 30.0 }, b.color, 0.48);
@@ -185,29 +187,30 @@ pub fn apply_lighting_and_weather(
         let lut = light_atten_lut();
         let bloom_mul = if gfx.bloom { 0.50 } else { 0.28 };
         for l in lights.iter() {
-            let r = l.r as i32;
-            let x0 = (l.x as i32 - r).max(0);
-            let x1 = (l.x as i32 + r).min(VIEW_W as i32 - 1);
-            let y0 = (l.y as i32 - r).max(0);
-            let y1 = (l.y as i32 + r).min(VIEW_H as i32 - 1);
-            let r_sq = l.r * l.r;
-            let inv_r2_256 = 256.0 / r_sq.max(1.0);
+            let lxi = l.x.round() as i32;
+            let lyi = l.y.round() as i32;
+            let r = (l.r as i32).max(1);
+            let x0 = (lxi - r).max(0);
+            let x1 = (lxi + r).min(VIEW_W as i32 - 1);
+            let y0 = (lyi - r).max(0);
+            let y1 = (lyi + r).min(VIEW_H as i32 - 1);
+            let r_sq_i = r * r;
             let strength = l.power * bloom_mul * 165.0;
             let sr = (l.color[0] * strength * 256.0).round() as u32;
             let sg = (l.color[1] * strength * 256.0).round() as u32;
             let sb = (l.color[2] * strength * 256.0).round() as u32;
 
             for py in y0..=y1 {
-                let dy = py as f32 - l.y;
+                let dy = py - lyi;
                 let dy2 = dy * dy;
                 let row = py as usize * VIEW_W;
                 for px in x0..=x1 {
-                    let dx = px as f32 - l.x;
+                    let dx = px - lxi;
                     let d2 = dx * dx + dy2;
-                    if d2 >= r_sq {
+                    if d2 >= r_sq_i {
                         continue;
                     }
-                    let idx = ((d2 * inv_r2_256) as usize).min(256);
+                    let idx = ((d2 * 256) / r_sq_i).min(256) as usize;
                     let att = lut[idx] as u32;
                     let i = (row + px as usize) * 4;
                     let r_val = fb.pixels[i] as u32 + ((sr * att) >> 16);

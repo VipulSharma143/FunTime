@@ -53,21 +53,80 @@ pub fn draw_stage_banner(fb: &mut FrameBuffer, t: f32) {
     fb.draw_text_centered_outlined(txt, VIEW_W as i32 / 2, 123, 2, col, 0xFF0E0B16);
 }
 
-pub fn draw_hud(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, hud: &HudState) {
+pub fn draw_hud(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, s: &RenderSnapshot<'_>, hud: &HudState) {
     let title = hud.mode == Mode::Title;
+    let btn_y = 6;
+    let mute_x = VIEW_W as i32 - 22;
+    let pause_x = mute_x - 18;
+    let gfx_x = pause_x - 28;
+
     if !title {
         fb.fill_rect_alpha(0, 0, VIEW_W as i32, 3, 0xFF0B0814, 0.7);
         let pw = (hud.progress.clamp(0.0, 1.0) * VIEW_W as f32).round() as i32;
         fb.fill_rect(0, 0, pw, 3, 0xFF4DE2FF);
 
-        fb.draw_text_outlined("SCORE", 8, 8, 1, 0xFF67E8F9, 0xFF06040E);
-        fb.draw_text_outlined(&format!("{:06}", hud.score.max(0)), 42, 8, 1, 0xFFFFFFFF, 0xFF06040E);
-        fb.draw_text_outlined("HI", 8, 18, 1, 0xFFFDE047, 0xFF06040E);
-        fb.draw_text_outlined(&format!("{:06}", hud.hi.max(0)), 26, 18, 1, 0xFFFEF08A, 0xFF06040E);
+        if s.is_coop {
+            fb.draw_text_outlined("SCORE", 6, 5, 1, 0xFF67E8F9, 0xFF06040E);
+            fb.draw_text_outlined(&format!("{:06}", hud.score.max(0)), 40, 5, 1, 0xFFFFFFFF, 0xFF06040E);
+            let tier_short = match s.difficulty_tier {
+                funtime_common::DifficultyTier::Beginner => "BEG",
+                funtime_common::DifficultyTier::Easy => "EASY",
+                funtime_common::DifficultyTier::Normal => "NORM",
+                funtime_common::DifficultyTier::Challenging => "CHAL",
+                funtime_common::DifficultyTier::Hard => "HARD",
+                funtime_common::DifficultyTier::Expert => "EXPT",
+            };
+            fb.draw_text_outlined(
+                &format!("ST{:02} · {}P {}", hud.stage.max(1), s.player_count, tier_short),
+                6,
+                15,
+                1,
+                0xFFFDE047,
+                0xFF06040E,
+            );
 
-        hud.vfx.draw_hearts(fb, 8, 28, 10, hud.hp, 0xFFFF5D6C, 0xFF3A3355);
-        if hud.shield {
-            fb.draw_text_outlined("SHIELD", 44, 27, 1, 0xFF7CFF9B, 0xFF06040E);
+            // Co-op Party Strip across top-center (supports 2..4 players across ALL connected screens)
+            let mut cx = 124;
+            for p in std::iter::once(s.player).chain(s.extra_players.iter()) {
+                let is_you = p.slot == s.local_slot;
+                let border = if p.eliminated {
+                    0xFF475569
+                } else if is_you {
+                    p.avatar.accent_color()
+                } else {
+                    0xFF2D3558
+                };
+                fb.fill_rect_alpha(cx, 4, 69, 21, 0xFF0E0B1A, 0.88);
+                fb.draw_rect_border(cx, 4, 69, 21, border);
+                funtime_common::draw_avatar_mini_face(fb, cx + 2, 6, p.avatar);
+
+                let short_name: String = p.name.chars().take(9).collect();
+                let ncol = if is_you { 0xFFFFFFFF } else { p.avatar.trim_color() };
+                fb.draw_text(&short_name, cx + 10, 6, 1, ncol);
+
+                if p.eliminated {
+                    fb.draw_text("SPECTATE", cx + 10, 15, 1, 0xFFF87171);
+                } else {
+                    for hi in 0..MAX_HP {
+                        funtime_common::draw_mini_heart(fb, cx + 10 + hi * 8, 15, hi < p.hp, 0xFFFF5D6C);
+                    }
+                    fb.draw_text(&format!("x{}", p.lives.clamp(0, 4)), cx + 36, 15, 1, 0xFF6EE7B7);
+                    if p.shield {
+                        fb.fill_rect(cx + 58, 16, 4, 4, 0xFF7CFF9B);
+                    }
+                }
+                cx += 71;
+            }
+        } else {
+            fb.draw_text_outlined("SCORE", 8, 8, 1, 0xFF67E8F9, 0xFF06040E);
+            fb.draw_text_outlined(&format!("{:06}", hud.score.max(0)), 42, 8, 1, 0xFFFFFFFF, 0xFF06040E);
+            fb.draw_text_outlined("HI", 8, 18, 1, 0xFFFDE047, 0xFF06040E);
+            fb.draw_text_outlined(&format!("{:06}", hud.hi.max(0)), 26, 18, 1, 0xFFFEF08A, 0xFF06040E);
+
+            hud.vfx.draw_hearts(fb, 8, 28, 10, hud.hp, 0xFFFF5D6C, 0xFF3A3355);
+            if hud.shield {
+                fb.draw_text_outlined("SHIELD", 44, 27, 1, 0xFF7CFF9B, 0xFF06040E);
+            }
         }
 
         fb.fill_rect_alpha(8, VIEW_H as i32 - 20, 62, 13, 0xFF161028, 0.85);
@@ -80,7 +139,7 @@ pub fn draw_hud(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, hud: &HudSta
         if hud.boss_active {
             let bx = 130;
             let bw = 220;
-            let by = 18;
+            let by = if s.is_coop { 36 } else { 18 };
             fb.draw_text_outlined(hud.boss_name, bx, by - 9, 1, 0xFFFCA5A5, 0xFF06040E);
             fb.draw_text_outlined("BOSS", bx + bw - 24, by - 9, 1, 0xFFFEF08A, 0xFF06040E);
             fb.fill_rect(bx, by, bw, 9, 0xFF08060F);
@@ -92,35 +151,36 @@ pub fn draw_hud(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, hud: &HudSta
         }
     }
 
-    let btn_y = 6;
-    let mute_x = VIEW_W as i32 - 22;
-    let pause_x = mute_x - 18;
-    let gfx_x = pause_x - 28;
     draw_small_btn(fb, buttons, gfx_x, btn_y, 24, 14, "GFX", UiAction::OpenGfx);
     draw_small_btn(fb, buttons, pause_x, btn_y, 14, 14, if hud.mode == Mode::Paused { "▶" } else { "=" }, UiAction::TogglePause);
     draw_small_btn(fb, buttons, mute_x, btn_y, 14, 14, if hud.muted { "X" } else { "M" }, UiAction::ToggleMute);
 
     if !title {
-        hud.vfx.draw_lives_badge(
-            fb,
-            gfx_x - 38,
-            btn_y + 3,
-            HERO_FACE_ICON,
-            0xFFFFB3A0,
-            hud.lives,
-            true,
-        );
+        if !s.is_coop {
+            hud.vfx.draw_lives_badge(
+                fb,
+                gfx_x - 38,
+                btn_y + 3,
+                HERO_FACE_ICON,
+                0xFFFFB3A0,
+                hud.lives,
+                true,
+            );
+        } else if hud.vfx.life_lost_t > 0.0 {
+            fb.draw_text_outlined("-1 LIFE", gfx_x - 42, 26, 1, 0xFFFF5D6C, 0xFF06040E);
+        }
 
         let winfo = hud.weapon.info();
         let wx = VIEW_W as i32 - 54;
-        fb.fill_rect(wx, 24, 46, 11, winfo.color);
-        fb.draw_rect_border(wx, 24, 46, 11, 0xFF08060F);
-        fb.draw_text_centered(winfo.label, wx + 23, 26, 1, 0xFF08060F);
-        buttons.push(HitButton { x: wx, y: 24, w: 46, h: 11, action: UiAction::CycleWeapon });
+        let wy = if s.is_coop { 27 } else { 24 };
+        fb.fill_rect(wx, wy, 46, 11, winfo.color);
+        fb.draw_rect_border(wx, wy, 46, 11, 0xFF08060F);
+        fb.draw_text_centered(winfo.label, wx + 23, wy + 2, 1, 0xFF08060F);
+        buttons.push(HitButton { x: wx, y: wy, w: 46, h: 11, action: UiAction::CycleWeapon });
         if hud.rapid {
-            fb.fill_rect(wx - 40, 24, 38, 11, 0xFFFF8AD8);
-            fb.draw_rect_border(wx - 40, 24, 38, 11, 0xFF08060F);
-            fb.draw_text_centered("RAPID", wx - 21, 26, 1, 0xFF2A0D24);
+            fb.fill_rect(wx - 40, wy, 38, 11, 0xFFFF8AD8);
+            fb.draw_rect_border(wx - 40, wy, 38, 11, 0xFF08060F);
+            fb.draw_text_centered("RAPID", wx - 21, wy + 2, 1, 0xFF2A0D24);
         }
     }
 }
@@ -129,14 +189,15 @@ pub fn draw_title_overlay(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, hu
     fb.fill_rect_alpha(0, 0, VIEW_W as i32, VIEW_H as i32, 0xFF06040E, 0.80);
     draw_small_btn(fb, buttons, 8, 8, 76, 14, "◄ CD PLAYER", UiAction::EjectDisc);
     fb.draw_text(concat!("v", env!("CARGO_PKG_VERSION")), VIEW_W as i32 - 46, 11, 1, 0xFF94A3B8);
-    fb.draw_text_centered_outlined("SECTOR RAID", VIEW_W as i32 / 2, 44, 4, 0xFFFFE45C, 0xFFD13A2A);
-    fb.draw_text_centered("RUN · GUN · SURVIVE", VIEW_W as i32 / 2, 82, 1, 0xFF67E8F9);
-    fb.draw_text_centered("FACE HUMANOIDS, MONSTERS, ALIENS, MUTANTS & MECH BOSSES.", VIEW_W as i32 / 2, 102, 1, 0xFFCBD5E1);
-    fb.draw_text_centered("COLLECT PODS FOR SPREAD, LASER & SHIELD.", VIEW_W as i32 / 2, 113, 1, 0xFFCBD5E1);
+    fb.draw_text_centered_outlined("SECTOR RAID", VIEW_W as i32 / 2, 42, 4, 0xFFFFE45C, 0xFFD13A2A);
+    fb.draw_text_centered("RUN · GUN · SURVIVE", VIEW_W as i32 / 2, 80, 1, 0xFF67E8F9);
+    fb.draw_text_centered("FACE HUMANOIDS, MONSTERS, ALIENS, MUTANTS & MECH BOSSES.", VIEW_W as i32 / 2, 99, 1, 0xFFCBD5E1);
+    fb.draw_text_centered("SOLO OR 2-4 PLAYER CO-OP ROOMS (ZERO SAVE · READY GATE).", VIEW_W as i32 / 2, 110, 1, 0xFFCBD5E1);
 
-    draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2, 138, 128, 24, "▶ START GAME", 0xFFFFD166, 0xFF8A4A10, 0xFF2A0D12, UiAction::StartGame);
-    fb.draw_text_centered("PRESS ENTER OR TAP TO PLAY", VIEW_W as i32 / 2, 174, 1, 0xFFFEF08A);
-    fb.draw_text_centered(&format!("HI-SCORE {:06}", hud.hi.max(0)), VIEW_W as i32 / 2, 192, 1, 0xFF94A3B8);
+    draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2 - 72, 136, 126, 24, "▶ START SOLO", 0xFFFFD166, 0xFF8A4A10, 0xFF2A0D12, UiAction::StartGame);
+    draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2 + 72, 136, 136, 24, "CO-OP ROOM (2-4P)", 0xFF4DE2FF, 0xFF0E7490, 0xFF08060F, UiAction::OpenCoopRooms);
+    fb.draw_text_centered("ENTER: PLAY SOLO  ·  CLICK CO-OP ROOM TO HOST OR JOIN", VIEW_W as i32 / 2, 174, 1, 0xFFFEF08A);
+    fb.draw_text_centered(&format!("SOLO HI-SCORE {:06}", hud.hi.max(0)), VIEW_W as i32 / 2, 192, 1, 0xFF94A3B8);
     fb.draw_text_centered("MOVE A/D OR ←/→  ·  AIM W/S OR ↑/↓  ·  JUMP SPACE  ·  FIRE J/Z", VIEW_W as i32 / 2, 214, 1, 0xFF64748B);
     fb.draw_text_centered("DROP PLATFORMS: ↓+SPACE  ·  PAUSE: ESC/P  ·  CD DECK: TAB", VIEW_W as i32 / 2, 226, 1, 0xFF64748B);
 }
@@ -178,20 +239,33 @@ pub fn draw_clear_overlay(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, s:
     fb.draw_text_centered("PRESS ENTER TO CONTINUE", VIEW_W as i32 / 2, 218, 1, 0xFFFEF08A);
 }
 
-pub fn draw_gameover_overlay(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, hud: &HudState) {
+pub fn draw_gameover_overlay(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, s: &RenderSnapshot<'_>, hud: &HudState) {
     fb.fill_rect_alpha(0, 0, VIEW_W as i32, VIEW_H as i32, 0xFF06040E, 0.84);
-    fb.draw_text_centered(&format!("STAGE {:02} — MISSION FAILED", hud.stage.max(1)), VIEW_W as i32 / 2, 46, 1, 0xFFF87171);
-    fb.draw_text_centered_outlined("GAME OVER", VIEW_W as i32 / 2, 64, 3, 0xFFFFE45C, 0xFFD13A2A);
-    fb.draw_text("SCORE", 160, 108, 1, 0xFF94A3B8);
-    fb.draw_text(&format!("{:06}", hud.score), 280, 108, 1, 0xFFFEF08A);
-    fb.draw_text("HI-SCORE", 160, 122, 1, 0xFF94A3B8);
-    fb.draw_text(&format!("{:06}", hud.hi.max(hud.score)), 280, 122, 1, 0xFFA5F3FC);
-    if hud.score > 0 && hud.score >= hud.hi {
-        fb.draw_text_centered("★ NEW RECORD ★", VIEW_W as i32 / 2, 142, 1, 0xFFFEF08A);
+    fb.draw_text_centered(&format!("STAGE {:02} — MISSION FAILED", hud.stage.max(1)), VIEW_W as i32 / 2, 40, 1, 0xFFF87171);
+    fb.draw_text_centered_outlined("GAME OVER", VIEW_W as i32 / 2, 56, 3, 0xFFFFE45C, 0xFFD13A2A);
+    if s.is_coop {
+        fb.draw_text_centered("EPHEMERAL CO-OP MATCH · NOTHING SAVED", VIEW_W as i32 / 2, 86, 1, 0xFF67E8F9);
+        let mut ry = 100;
+        for p in std::iter::once(s.player).chain(s.extra_players.iter()) {
+            funtime_common::draw_avatar_mini_face(fb, 148, ry, p.avatar);
+            fb.draw_text(&p.name, 160, ry, 1, p.avatar.trim_color());
+            fb.draw_text(&format!("{:06}", p.score), 282, ry, 1, 0xFFFEF08A);
+            ry += 12;
+        }
+        draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2 - 70, 166, 124, 24, "↻ PLAY AGAIN", 0xFFFFD166, 0xFF8A4A10, 0xFF2A0D12, UiAction::ContinueGame);
+        draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2 + 70, 166, 124, 24, "ROOM LOBBY", 0xFF2B2450, 0xFF0C0918, 0xFFD9D4F5, UiAction::EjectDisc);
+    } else {
+        fb.draw_text("SCORE", 160, 108, 1, 0xFF94A3B8);
+        fb.draw_text(&format!("{:06}", hud.score), 280, 108, 1, 0xFFFEF08A);
+        fb.draw_text("HI-SCORE", 160, 122, 1, 0xFF94A3B8);
+        fb.draw_text(&format!("{:06}", hud.hi.max(hud.score)), 280, 122, 1, 0xFFA5F3FC);
+        if hud.score > 0 && hud.score >= hud.hi {
+            fb.draw_text_centered("★ NEW RECORD ★", VIEW_W as i32 / 2, 142, 1, 0xFFFEF08A);
+        }
+        draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2 - 70, 166, 124, 24, "↻ CONTINUE", 0xFFFFD166, 0xFF8A4A10, 0xFF2A0D12, UiAction::ContinueGame);
+        draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2 + 70, 166, 124, 24, "MAIN MENU", 0xFF2B2450, 0xFF0C0918, 0xFFD9D4F5, UiAction::ToTitle);
+        fb.draw_text_centered("ENTER — CONTINUE (SCORE KEPT, 2 LIVES)", VIEW_W as i32 / 2, 204, 1, 0xFF64748B);
     }
-    draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2 - 70, 166, 124, 24, "↻ CONTINUE", 0xFFFFD166, 0xFF8A4A10, 0xFF2A0D12, UiAction::ContinueGame);
-    draw_pixel_btn(fb, buttons, VIEW_W as i32 / 2 + 70, 166, 124, 24, "MAIN MENU", 0xFF2B2450, 0xFF0C0918, 0xFFD9D4F5, UiAction::ToTitle);
-    fb.draw_text_centered("ENTER — CONTINUE (SCORE KEPT, 2 LIVES)", VIEW_W as i32 / 2, 204, 1, 0xFF64748B);
 }
 
 pub fn draw_gfx_menu(fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>, cursor: usize, gfx: &GfxSettings) {

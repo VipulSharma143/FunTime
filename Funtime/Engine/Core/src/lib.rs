@@ -1,4 +1,6 @@
 pub mod catalog;
+pub mod lobby;
+pub mod net;
 pub mod session;
 pub mod system;
 
@@ -7,6 +9,7 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub use catalog::{create_disc, DiscEntry, GAME_CATALOG};
 pub use funtime_common::synth;
 pub use funtime_common::*;
+pub use lobby::RoomLobbyUi;
 pub use sector_raid::{self, Game, SoftwareRenderer};
 pub use astro_viper::{self, AstroViperCartridge};
 pub use funtime_utilities::{
@@ -151,5 +154,165 @@ mod tests {
         assert!(session.on_nav(NavKey::Confirm));
         assert!(session.on_hotkey(Hotkey::BackOrPause));
         assert!(!session.is_gfx_open());
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn test_end_to_end_4p_coop_session_lobby_ready_gate_gameplay_and_no_save() {
+        use crate::lobby::{
+            ACT_AVATAR_NEXT, ACT_CREATE_ROOM, ACT_FOCUS_NAME, ACT_JOIN_CODE, ACT_START_MATCH,
+            ACT_TOGGLE_READY,
+        };
+        use funtime_common::{PlayerAvatar, SaveData};
+
+        let mut base_save = SaveData::default();
+        base_save.hi = 9123;
+
+        let mut host = GameSession::from_save(1001, base_save.clone(), false);
+        host.skip_boot();
+        host.open_coop_rooms();
+        let _ = host.render_frame();
+
+        // Set host name "VIPUL" via text input and choose Cobalt avatar
+        let click_action = |sess: &mut GameSession, act: UiAction| {
+            let _ = sess.render_frame();
+            let b = sess
+                .buttons
+                .iter()
+                .find(|btn| btn.action == act)
+                .expect("expected room button present")
+                .clone();
+            assert!(sess.click_virtual(b.x as f32 + 2.0, b.y as f32 + 2.0));
+        };
+
+        click_action(&mut host, UiAction::RoomUiAction(ACT_FOCUS_NAME));
+        assert!(host.is_text_input_active());
+        for _ in 0..8 {
+            host.on_text_backspace();
+        }
+        for ch in "VIPUL".chars() {
+            host.on_text_char(ch);
+        }
+        host.on_nav(NavKey::Confirm); // blur
+        assert!(!host.is_text_input_active());
+        click_action(&mut host, UiAction::RoomUiAction(ACT_AVATAR_NEXT));
+        click_action(&mut host, UiAction::RoomUiAction(ACT_CREATE_ROOM));
+
+        // Read created room code & local endpoint from host session room card
+        let host_ep = host
+            .room_lobby()
+            .and_then(|l| l.active_room())
+            .expect("host active room")
+            .clone();
+        let local_ws = format!("ws://127.0.0.1:{}", host_ep.endpoint.rsplit(':').next().unwrap());
+
+        // Launch 3 client GameSessions with custom names & avatars joining by Room Code
+        let mut clients = Vec::new();
+        for (i, (cname, steps)) in [("MAYA", 1usize), ("KAI", 2usize), ("ZOE", 3usize)]
+            .into_iter()
+            .enumerate()
+        {
+            let mut cs = GameSession::from_save(2000 + i as u64, SaveData::default(), false);
+            cs.skip_boot();
+            cs.open_coop_rooms();
+            if let Some(lobby) = cs.room_lobby_mut() {
+                lobby.player_name = cname.into();
+                lobby.server_addr = local_ws.clone();
+                lobby.join_code = host_ep.code.clone();
+                for _ in 0..steps {
+                    lobby.avatar = lobby.avatar.next();
+                }
+            }
+            click_action(&mut cs, UiAction::RoomUiAction(ACT_JOIN_CODE));
+            clients.push(cs);
+        }
+
+        // Pump networking briefly until all 4 screens show 4 joined players + avatars + names
+        for _ in 0..45 {
+            let _ = host.step_simulation(STEP);
+            for c in &mut clients {
+                let _ = c.step_simulation(STEP);
+            }
+            if host
+                .room_lobby()
+                .and_then(|l| l.active_room())
+                .is_some_and(|r| r.player_count() == 4)
+                && clients.iter().all(|c| {
+                    c.room_lobby()
+                        .and_then(|l| l.active_room())
+                        .is_some_and(|r| r.player_count() == 4)
+                })
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        let c3_room = clients[2]
+            .room_lobby()
+            .and_then(|l| l.active_room())
+            .expect("client 3 room card synced");
+        assert_eq!(c3_room.player_count(), 4);
+        assert!(c3_room.players.iter().any(|p| p.name == "VIPUL"));
+        assert!(c3_room.players.iter().any(|p| p.name == "ZOE"));
+
+        // Attempt Host Start before all players are Ready -> stays blocked in Room Lobby!
+        click_action(&mut host, UiAction::RoomUiAction(ACT_START_MATCH));
+        let _ = host.step_simulation(STEP);
+        assert!(host.room_lobby().is_some(), "Game must NOT start until all players are Ready");
+
+        // All 4 toggle Ready
+        click_action(&mut host, UiAction::RoomUiAction(ACT_TOGGLE_READY));
+        for c in &mut clients {
+            click_action(c, UiAction::RoomUiAction(ACT_TOGGLE_READY));
+        }
+        for _ in 0..45 {
+            let _ = host.step_simulation(STEP);
+            for c in &mut clients {
+                let _ = c.step_simulation(STEP);
+            }
+            if host
+                .room_lobby()
+                .and_then(|l| l.active_room())
+                .is_some_and(|r| r.can_start())
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        assert!(host.room_lobby().unwrap().active_room().unwrap().can_start());
+
+        // Host starts mission -> ALL 4 GameSessions launch into Sector Raid Co-op!
+        click_action(&mut host, UiAction::RoomUiAction(ACT_START_MATCH));
+        for _ in 0..45 {
+            let _ = host.step_simulation(STEP);
+            for c in &mut clients {
+                let _ = c.step_simulation(STEP);
+            }
+            if host.is_playing() && clients.iter().all(|c| c.is_playing()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        assert!(host.is_playing(), "Host entered live co-op gameplay");
+        assert!(clients.iter().all(|c| c.is_playing()), "All 3 clients entered live co-op gameplay");
+
+        // Simulate active co-op play & render frames across all 4 screens
+        host.input = InputState { right: true, fire: true, ..Default::default() };
+        clients[0].input = InputState { left: true, jump: true, ..Default::default() };
+        for _ in 0..20 {
+            let _ = host.step_simulation(STEP);
+            for c in &mut clients {
+                let _ = c.step_simulation(STEP);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        for sess in std::iter::once(&mut host).chain(clients.iter_mut()) {
+            let frame = sess.render_frame();
+            assert_eq!(frame.len(), VIEW_W * VIEW_H * 4);
+            assert!(frame.iter().any(|&b| b != 0));
+        }
+        // Multiplayer run NEVER mutates/persists hi-score!
+        assert_eq!(host.save.hi, 9123);
+        let _ = PlayerAvatar::Striker;
     }
 }
