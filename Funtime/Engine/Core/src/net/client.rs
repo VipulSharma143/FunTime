@@ -49,6 +49,73 @@ mod platform {
         }
     }
 
+#[cfg(not(target_arch = "wasm32"))]
+    pub fn scan_rooms_sync_for_code(code: &str, relay_url: Option<&str>) -> Option<RoomCardInfo> {
+        let target_code = funtime_common::sanitize_room_code(code);
+        if target_code.is_empty() {
+            return None;
+        }
+
+        // 1. Instant loopback probe (0-10ms on same device)
+        for port in DEFAULT_RELAY_PORT..=(DEFAULT_RELAY_PORT + 10) {
+            let ep = format!("ws://127.0.0.1:{port}");
+            if let Some(rooms) = probe_http_rooms("127.0.0.1", port) {
+                for mut r in rooms {
+                    if r.code == target_code {
+                        r.endpoint = ep;
+                        return Some(r);
+                    }
+                }
+            }
+        }
+
+        // 2. Quick LAN UDP beacon listen (~220ms max, returns early when target code matches)
+        if let Ok(sock) = UdpSocket::bind(("0.0.0.0", LAN_DISCOVERY_PORT)) {
+            let _ = sock.set_read_timeout(Some(Duration::from_millis(120)));
+            let mut buf = [0u8; 2048];
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_millis(240) {
+                match sock.recv(&mut buf) {
+                    Ok(n) => {
+                        if let Ok(pkt) = serde_json::from_slice::<LanBeaconPacket>(&buf[..n]) {
+                            if pkt.magic == LanBeaconPacket::MAGIC && pkt.room.code == target_code {
+                                return Some(pkt.room);
+                            }
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+
+        // 3. Configured online relay lookup (if any)
+        if let Some(url) = relay_url {
+            let trimmed = url.trim();
+            if !trimmed.is_empty() {
+                if let Ok(mut client) = NativeWsClient::connect(trimmed, 0x7E4A) {
+                    let _ = client.send_client(&ClientNetMsg::ListRooms);
+                    let start = Instant::now();
+                    while start.elapsed() < Duration::from_millis(320) {
+                        if let Ok(msgs) = client.poll() {
+                            for m in msgs {
+                                if let ServerNetMsg::RoomList { rooms } = m {
+                                    if let Some(mut r) = rooms.into_iter().find(|r| r.code == target_code) {
+                                        r.endpoint = trimmed.to_string();
+                                        return Some(r);
+                                    }
+                                    return None;
+                                }
+                            }
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                }
+            }
+        }
+
+        None
+    }
+
     pub fn scan_rooms_async(relay_url: Option<String>) -> Receiver<Vec<RoomCardInfo>> {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
@@ -64,8 +131,8 @@ mod platform {
                 }
             };
 
-            // 1. Fast HTTP `/room.json` probe across localhost ports 7788..=7792
-            for port in DEFAULT_RELAY_PORT..=(DEFAULT_RELAY_PORT + 4) {
+            // 1. Fast HTTP `/room.json` probe across localhost ports 7788..=7798
+            for port in DEFAULT_RELAY_PORT..=(DEFAULT_RELAY_PORT + 10) {
                 let ep = format!("ws://127.0.0.1:{port}");
                 if let Some(rooms) = probe_http_rooms("127.0.0.1", port) {
                     for mut r in rooms {
@@ -270,7 +337,7 @@ pub type PlatformWsClient = platform::NativeWsClient;
 pub type PlatformWsClient = platform::WasmWsClient;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use platform::scan_rooms_async;
+pub use platform::{scan_rooms_async, scan_rooms_sync_for_code};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use super::room_host::{detect_local_ipv4, DirectHostHandle, HostInbound};

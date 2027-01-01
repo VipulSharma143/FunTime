@@ -12,11 +12,53 @@ pub use client::PlatformWsClient;
 pub use room_core::RoomLobbyCore;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use client::scan_rooms_async;
+pub use client::{scan_rooms_async, scan_rooms_sync_for_code};
 #[cfg(not(target_arch = "wasm32"))]
 pub use relay::{run_relay_server, RelayHandle};
 #[cfg(not(target_arch = "wasm32"))]
 pub use room_host::{detect_local_ipv4, DirectHostHandle, HostInbound};
+
+/// Resolves an optional online WebSocket relay URL from `FUNTIME_RELAY_URL` (runtime env or build-time `vars.FUNTIME_RELAY_URL`).
+pub fn configured_relay_url() -> Option<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(rt) = std::env::var("FUNTIME_RELAY_URL") {
+        if let Some(norm) = normalize_relay_url(&rt, false) {
+            return Some(norm);
+        }
+    }
+    if let Some(ct) = option_env!("FUNTIME_RELAY_URL") {
+        return normalize_relay_url(ct, cfg!(target_arch = "wasm32"));
+    }
+    None
+}
+
+/// Normalizes a configured relay URL across browser (`wss://443`) and native/Android (`ws://7788`).
+pub fn normalize_relay_url(raw: &str, is_wasm: bool) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    if is_wasm {
+        if trimmed.starts_with("wss://") || trimmed.starts_with("ws://") {
+            Some(trimmed.to_string())
+        } else {
+            Some(format!("wss://{trimmed}"))
+        }
+    } else if let Some(host_rest) = trimmed.strip_prefix("wss://") {
+        let host = host_rest.split('/').next().unwrap_or(host_rest);
+        if host.contains(':') {
+            Some(format!("ws://{host}"))
+        } else {
+            Some(format!("ws://{host}:{}", funtime_common::DEFAULT_RELAY_PORT))
+        }
+    } else if trimmed.starts_with("ws://") {
+        Some(trimmed.to_string())
+    } else if trimmed.contains(':') {
+        Some(format!("ws://{trimmed}"))
+    } else {
+        Some(format!("ws://{trimmed}:{}", funtime_common::DEFAULT_RELAY_PORT))
+    }
+}
 
 #[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]
 mod tests {
@@ -220,5 +262,13 @@ mod tests {
             _ => None,
         });
         assert_eq!(forwarded_slot, 1);
+
+        // Health endpoint responds 200 OK for cloud PaaS readiness probes (Render / Fly)
+        use std::io::{Read, Write};
+        let mut h = std::net::TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
+        h.write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
+        let mut resp = String::new();
+        let _ = h.read_to_string(&mut resp);
+        assert!(resp.contains("200 OK") && resp.ends_with("ok"));
     }
 }

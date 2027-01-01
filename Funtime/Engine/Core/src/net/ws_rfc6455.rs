@@ -138,6 +138,17 @@ pub fn server_handshake(stream: &mut TcpStream, room_json_provider: Option<&str>
         return Ok(HandshakeResult::HttpJsonRoomProbe);
     }
 
+    let is_ws_upgrade = req_str.lines().skip(1).any(|l| {
+        l.split_once(':')
+            .is_some_and(|(k, v)| k.trim().eq_ignore_ascii_case("upgrade") && v.to_ascii_lowercase().contains("websocket"))
+    });
+    if !is_ws_upgrade && (first_line.starts_with("GET / ") || first_line.starts_with("GET /health")) {
+        let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+        stream.write_all(resp.as_bytes())?;
+        let _ = stream.flush();
+        return Ok(HandshakeResult::HttpJsonRoomProbe);
+    }
+
     let mut key: Option<String> = None;
     for line in req_str.lines().skip(1) {
         if let Some((name, val)) = line.split_once(':') {

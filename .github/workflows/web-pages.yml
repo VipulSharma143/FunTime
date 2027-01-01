@@ -12,6 +12,9 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
+env:
+  FUNTIME_RELAY_URL: ${{ vars.FUNTIME_RELAY_URL }}
+
 jobs:
   build-and-deploy:
     environment:

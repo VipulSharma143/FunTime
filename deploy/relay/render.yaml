@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: funtime-relay
+    runtime: docker
+    dockerfilePath: ./deploy/relay/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: false

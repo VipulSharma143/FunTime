@@ -156,6 +156,23 @@ mod tests {
         assert!(!session.is_gfx_open());
     }
 
+    #[test]
+    fn relay_url_normalization_maps_browser_and_native_cleanly() {
+        assert_eq!(
+            crate::net::normalize_relay_url("wss://funtime-relay.fly.dev", true).as_deref(),
+            Some("wss://funtime-relay.fly.dev")
+        );
+        assert_eq!(
+            crate::net::normalize_relay_url("wss://funtime-relay.fly.dev", false).as_deref(),
+            Some("ws://funtime-relay.fly.dev:7788")
+        );
+        assert_eq!(
+            crate::net::normalize_relay_url("funtime-relay.example.com", false).as_deref(),
+            Some("ws://funtime-relay.example.com:7788")
+        );
+        assert_eq!(crate::net::normalize_relay_url("   ", false), None);
+    }
+
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     #[test]
     fn test_end_to_end_4p_coop_session_lobby_ready_gate_gameplay_and_no_save() {
@@ -198,15 +215,14 @@ mod tests {
         click_action(&mut host, UiAction::RoomUiAction(ACT_AVATAR_NEXT));
         click_action(&mut host, UiAction::RoomUiAction(ACT_CREATE_ROOM));
 
-        // Read created room code & local endpoint from host session room card
+        // Read created room code from host (clients join using ONLY the Room Code!)
         let host_ep = host
             .room_lobby()
             .and_then(|l| l.active_room())
             .expect("host active room")
             .clone();
-        let local_ws = format!("ws://127.0.0.1:{}", host_ep.endpoint.rsplit(':').next().unwrap());
 
-        // Launch 3 client GameSessions with custom names & avatars joining by Room Code
+        // Launch 3 client GameSessions with custom names & avatars joining by Room Code ONLY
         let mut clients = Vec::new();
         for (i, (cname, steps)) in [("MAYA", 1usize), ("KAI", 2usize), ("ZOE", 3usize)]
             .into_iter()
@@ -217,7 +233,6 @@ mod tests {
             cs.open_coop_rooms();
             if let Some(lobby) = cs.room_lobby_mut() {
                 lobby.player_name = cname.into();
-                lobby.server_addr = local_ws.clone();
                 lobby.join_code = host_ep.code.clone();
                 for _ in 0..steps {
                     lobby.avatar = lobby.avatar.next();

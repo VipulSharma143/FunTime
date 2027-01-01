@@ -3,10 +3,9 @@ pub mod state;
 
 use funtime_common::{
     sanitize_player_name, ClientNetMsg, PlayerAvatar, RoomCardInfo, ServerNetMsg,
-    DEFAULT_RELAY_PORT,
 };
 
-use crate::net::PlatformWsClient;
+use crate::net::{configured_relay_url, PlatformWsClient};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::net::DirectHostHandle;
 
@@ -15,8 +14,6 @@ pub const ACT_AVATAR_PREV: u8 = 2;
 pub const ACT_AVATAR_NEXT: u8 = 3;
 pub const ACT_FOCUS_NAME: u8 = 4;
 pub const ACT_FOCUS_CODE: u8 = 5;
-pub const ACT_FOCUS_SERVER: u8 = 6;
-pub const ACT_TOGGLE_MODE: u8 = 7;
 pub const ACT_CREATE_ROOM: u8 = 8;
 pub const ACT_JOIN_CODE: u8 = 9;
 pub const ACT_SCAN: u8 = 10;
@@ -31,20 +28,13 @@ pub const ACT_CHAR_BASE: u8 = 40; // 40..=85
 pub(super) const KEYPAD_CHARS: &[char] = &[
     'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
     'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
-    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', ':', '-', '/',
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '-', '_', ' ', '/',
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextFieldFocus {
     Name,
     RoomCode,
-    ServerAddr,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NetMode {
-    LanDirect,
-    RelayServer,
 }
 
 /// Active transport backing either the Lobby Room Card or the live Co-op Match (in-memory only).
@@ -105,7 +95,7 @@ pub struct MatchLaunchPayload {
     pub seed: u32,
     pub profile_name: String,
     pub profile_avatar: PlayerAvatar,
-    pub server_addr: String,
+    pub relay_url: Option<String>,
 }
 
 pub enum RoomLobbyOutcome {
@@ -126,13 +116,12 @@ pub struct RoomLobbyUi {
     pub player_name: String,
     pub avatar: PlayerAvatar,
     pub join_code: String,
-    pub server_addr: String,
-    pub net_mode: NetMode,
     pub focus: Option<TextFieldFocus>,
     pub show_keypad: bool,
     pub discovered: Vec<RoomCardInfo>,
     pub status: String,
     pub is_error: bool,
+    pub(super) relay_url: Option<String>,
     pub(super) active: Option<ActiveRoomState>,
     pub(super) seed: u64,
     #[cfg(not(target_arch = "wasm32"))]
@@ -146,17 +135,12 @@ impl RoomLobbyUi {
             player_name: sanitize_player_name("HERO", 0),
             avatar: PlayerAvatar::from_index((seed as usize) % PlayerAvatar::ALL.len()),
             join_code: String::new(),
-            server_addr: format!("ws://127.0.0.1:{DEFAULT_RELAY_PORT}"),
-            net_mode: if cfg!(target_arch = "wasm32") {
-                NetMode::RelayServer
-            } else {
-                NetMode::LanDirect
-            },
             focus: None,
             show_keypad: show_touch,
             discovered: Vec::new(),
-            status: "CHOOSE NAME & AVATAR · CREATE OR JOIN A ROOM (NO SAVE)".into(),
+            status: "PICK NAME & AVATAR · CREATE ROOM OR ENTER CODE TO PLAY".into(),
             is_error: false,
+            relay_url: configured_relay_url(),
             active: None,
             seed,
             #[cfg(not(target_arch = "wasm32"))]
@@ -173,27 +157,21 @@ impl RoomLobbyUi {
         local_slot: u8,
         name: String,
         avatar: PlayerAvatar,
-        server_addr: String,
+        relay_url: Option<String>,
         seed: u64,
         show_touch: bool,
     ) -> Self {
-        let net_mode = match &link {
-            #[cfg(not(target_arch = "wasm32"))]
-            CoopNetLink::DirectHost(_) => NetMode::LanDirect,
-            CoopNetLink::WsClient { .. } => NetMode::RelayServer,
-        };
         Self {
             time: 0.0,
             player_name: name,
             avatar,
             join_code: room.code.clone(),
-            server_addr,
-            net_mode,
             focus: None,
             show_keypad: show_touch,
             discovered: Vec::new(),
             status: "RETURNED TO ROOM · READY UP FOR NEXT MISSION".into(),
             is_error: false,
+            relay_url: relay_url.or_else(configured_relay_url),
             active: Some(ActiveRoomState {
                 link,
                 room,

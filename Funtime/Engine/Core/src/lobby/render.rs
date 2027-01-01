@@ -5,10 +5,10 @@ use funtime_common::{
 use funtime_utilities::FrameBuffer;
 
 use super::{
-    ActiveRoomState, NetMode, RoomLobbyUi, TextFieldFocus, ACT_AVATAR_NEXT, ACT_AVATAR_PREV,
-    ACT_BACK, ACT_CARD_BASE, ACT_CHAR_BASE, ACT_CREATE_ROOM, ACT_FOCUS_CODE, ACT_FOCUS_NAME,
-    ACT_FOCUS_SERVER, ACT_JOIN_CODE, ACT_KEY_BACK, ACT_KEY_DONE, ACT_SCAN, ACT_START_MATCH,
-    ACT_TOGGLE_KEYPAD, ACT_TOGGLE_MODE, ACT_TOGGLE_READY, KEYPAD_CHARS,
+    ActiveRoomState, RoomLobbyUi, TextFieldFocus, ACT_AVATAR_NEXT, ACT_AVATAR_PREV, ACT_BACK,
+    ACT_CARD_BASE, ACT_CHAR_BASE, ACT_CREATE_ROOM, ACT_FOCUS_CODE, ACT_FOCUS_NAME, ACT_JOIN_CODE,
+    ACT_KEY_BACK, ACT_KEY_DONE, ACT_SCAN, ACT_START_MATCH, ACT_TOGGLE_KEYPAD, ACT_TOGGLE_READY,
+    KEYPAD_CHARS,
 };
 
 impl RoomLobbyUi {
@@ -32,7 +32,7 @@ impl RoomLobbyUi {
             UiAction::RoomUiAction(ACT_BACK),
         );
         fb.draw_text(
-            "SECTOR RAID // CO-OP ROOMS (2-4P · ZERO SAVE)",
+            "CO-OP MULTIPLAYER (2-4 PLAYERS · NO SAVE)",
             70,
             7,
             1,
@@ -67,110 +67,106 @@ impl RoomLobbyUi {
     }
 
     fn render_browser(&self, fb: &mut FrameBuffer, buttons: &mut Vec<HitButton>) {
-        // Left Panel: Player Identity + Host / Join
+        // Left Panel: Hero + Create Room + Join by Code
         let lx = 8;
         let ly = 28;
-        let lw = 194;
+        let lw = 198;
         let lh = 220;
         fb.fill_rect(lx, ly, lw, lh, 0xFF101528);
         fb.draw_rect_border(lx, ly, lw, lh, 0xFF2D3558);
 
-        fb.draw_text("YOUR PILOT PROFILE", lx + 8, ly + 7, 1, 0xFFFDE047);
+        fb.draw_text("YOUR HERO", lx + 8, ly + 8, 1, 0xFFFDE047);
 
         // Avatar Preview Card
-        fb.fill_rect(lx + 8, ly + 19, lw - 16, 42, 0xFF090D19);
-        fb.draw_rect_border(lx + 8, ly + 19, lw - 16, 42, self.avatar.accent_color());
-        draw_avatar_portrait(fb, lx + 16, ly + 31, 3, self.avatar);
-        fb.draw_text(self.avatar.label(), lx + 44, ly + 26, 1, self.avatar.trim_color());
-        fb.draw_text("AVATAR STYLE", lx + 44, ly + 38, 1, 0xFF94A3B8);
-        draw_small_btn(fb, buttons, lx + 126, ly + 26, 22, 16, "◄", UiAction::RoomUiAction(ACT_AVATAR_PREV));
-        draw_small_btn(fb, buttons, lx + 154, ly + 26, 22, 16, "►", UiAction::RoomUiAction(ACT_AVATAR_NEXT));
+        fb.fill_rect(lx + 8, ly + 20, lw - 16, 44, 0xFF090D19);
+        fb.draw_rect_border(lx + 8, ly + 20, lw - 16, 44, self.avatar.accent_color());
+        draw_avatar_portrait(fb, lx + 16, ly + 33, 3, self.avatar);
+        fb.draw_text(self.avatar.label(), lx + 44, ly + 28, 1, self.avatar.trim_color());
+        fb.draw_text("HERO STYLE", lx + 44, ly + 40, 1, 0xFF94A3B8);
+        draw_small_btn(fb, buttons, lx + 128, ly + 28, 22, 16, "◄", UiAction::RoomUiAction(ACT_AVATAR_PREV));
+        draw_small_btn(fb, buttons, lx + 156, ly + 28, 22, 16, "►", UiAction::RoomUiAction(ACT_AVATAR_NEXT));
 
-        // Name Text Field
-        fb.draw_text("NAME:", lx + 8, ly + 70, 1, 0xFFCBD5E1);
+        // Player Name Field
+        fb.draw_text("NAME:", lx + 8, ly + 76, 1, 0xFFCBD5E1);
         draw_text_box(
             fb,
             buttons,
             lx + 46,
-            ly + 66,
+            ly + 71,
             lw - 54,
-            15,
+            17,
             &self.player_name,
             self.focus == Some(TextFieldFocus::Name),
             self.time,
             ACT_FOCUS_NAME,
         );
 
-        // Connection Mode & Server/Relay Endpoint
-        let mode_lbl = match self.net_mode {
-            NetMode::LanDirect => "MODE: LAN / LOCALHOST (AUTO)",
-            NetMode::RelayServer => "MODE: RELAY SERVER (WS://)",
-        };
-        draw_small_btn(fb, buttons, lx + 8, ly + 86, lw - 16, 14, mode_lbl, UiAction::RoomUiAction(ACT_TOGGLE_MODE));
-        fb.draw_text("ADDR:", lx + 8, ly + 108, 1, 0xFF94A3B8);
-        draw_text_box(
-            fb,
-            buttons,
-            lx + 46,
-            ly + 104,
-            lw - 54,
-            15,
-            &self.server_addr,
-            self.focus == Some(TextFieldFocus::ServerAddr),
-            self.time,
-            ACT_FOCUS_SERVER,
-        );
-
-        // Create Room Card Button
+        // Big Create Room Button
         draw_pixel_btn(
             fb,
             buttons,
             lx + lw / 2,
-            ly + 128,
+            ly + 104,
             lw - 20,
-            22,
-            "▶ CREATE ROOM CARD",
+            26,
+            "▶ CREATE ROOM",
             0xFFFFD166,
             0xFF8A4A10,
             0xFF2A0D12,
             UiAction::RoomUiAction(ACT_CREATE_ROOM),
         );
 
-        fb.fill_rect(lx + 10, ly + 158, lw - 20, 1, 0xFF2D3558);
-        fb.draw_text("JOIN BY ROOM CODE", lx + 8, ly + 165, 1, 0xFF67E8F9);
+        fb.fill_rect(lx + 10, ly + 140, lw - 20, 1, 0xFF2D3558);
+        fb.draw_text("ENTER ROOM CODE", lx + 8, ly + 150, 1, 0xFF67E8F9);
         draw_text_box(
             fb,
             buttons,
             lx + 8,
-            ly + 178,
-            92,
-            18,
+            ly + 165,
+            96,
+            22,
             if self.join_code.is_empty() { "CODE" } else { &self.join_code },
             self.focus == Some(TextFieldFocus::RoomCode),
             self.time,
             ACT_FOCUS_CODE,
         );
-        draw_small_btn(fb, buttons, lx + 106, ly + 178, lw - 114, 18, "JOIN ▶", UiAction::RoomUiAction(ACT_JOIN_CODE));
+        draw_pixel_btn(
+            fb,
+            buttons,
+            lx + 150,
+            ly + 165,
+            80,
+            22,
+            "JOIN ▶",
+            0xFF38BDF8,
+            0xFF0C4A6E,
+            0xFF082F49,
+            UiAction::RoomUiAction(ACT_JOIN_CODE),
+        );
 
-        fb.draw_text("2-4 PLAYERS · NO SAVES", lx + 8, ly + 205, 1, 0xFF64748B);
+        let scope = if self.relay_url.is_some() {
+            "ONLINE CODE · ANY NETWORK"
+        } else {
+            "LOCAL CODE · SAME WI-FI"
+        };
+        fb.draw_text(scope, lx + 8, ly + 203, 1, 0xFF64748B);
 
         // Right Panel: Live Room Cards List
-        let rx = 208;
+        let rx = 212;
         let ry = 28;
         let rw = VIEW_W as i32 - rx - 8;
         let rh = 220;
         fb.fill_rect(rx, ry, rw, rh, 0xFF101528);
         fb.draw_rect_border(rx, ry, rw, rh, 0xFF2D3558);
-        fb.draw_text("ROOM CARDS (CLICK TO JOIN)", rx + 8, ry + 7, 1, 0xFF67E8F9);
-        draw_small_btn(fb, buttons, rx + rw - 54, ry + 4, 46, 14, "↻ SCAN", UiAction::RoomUiAction(ACT_SCAN));
+        fb.draw_text("OPEN ROOMS (CLICK TO JOIN)", rx + 8, ry + 7, 1, 0xFF67E8F9);
+        draw_small_btn(fb, buttons, rx + rw - 68, ry + 4, 60, 14, "↻ REFRESH", UiAction::RoomUiAction(ACT_SCAN));
 
         if self.discovered.is_empty() {
             fb.fill_rect(rx + 10, ry + 30, rw - 20, 174, 0xFF090D19);
             fb.draw_rect_border(rx + 10, ry + 30, rw - 20, 174, 0xFF1E293B);
-            fb.draw_text_centered("NO ROOM CARDS DETECTED YET", rx + rw / 2, ry + 76, 1, 0xFF94A3B8);
-            fb.draw_text_centered("CLICK CREATE ROOM TO HOST ONE,", rx + rw / 2, ry + 96, 1, 0xFF64748B);
-            fb.draw_text_centered("OR ENTER HOST IP + 4-CHAR CODE.", rx + rw / 2, ry + 108, 1, 0xFF64748B);
-            fb.draw_text_centered("CLI RELAY: funtime relay --port 7788", rx + rw / 2, ry + 132, 1, 0xFF4DE2FF);
+            fb.draw_text_centered("NO OPEN ROOMS YET", rx + rw / 2, ry + 84, 1, 0xFF94A3B8);
+            fb.draw_text_centered("CLICK CREATE ROOM TO HOST ONE,", rx + rw / 2, ry + 106, 1, 0xFF64748B);
+            fb.draw_text_centered("OR ENTER A FRIEND'S ROOM CODE!", rx + rw / 2, ry + 120, 1, 0xFF64748B);
         } else {
             for (i, card) in self.discovered.iter().take(4).enumerate() {
                 let cy = ry + 24 + i as i32 * 47;
@@ -196,8 +192,13 @@ impl RoomLobbyUi {
                 for (ai, p) in card.players.iter().take(4).enumerate() {
                     draw_avatar_mini_face(fb, cx + 6 + ai as i32 * 10, cy + 28, p.avatar);
                 }
-                let ep_short: String = card.endpoint.chars().take(24).collect();
-                fb.draw_text(&ep_short, cx + 52, cy + 29, 1, 0xFF64748B);
+                fb.draw_text(
+                    if open { "TAP TO JOIN WITH CODE" } else { "GAME IN PROGRESS" },
+                    cx + 52,
+                    cy + 29,
+                    1,
+                    0xFF64748B,
+                );
 
                 if open {
                     buttons.push(HitButton {
@@ -221,22 +222,21 @@ impl RoomLobbyUi {
         fb.fill_rect(bx, by, bw, bh, 0xFF11172E);
         fb.draw_rect_border(bx, by, bw, bh, 0xFF4DE2FF);
 
-        fb.fill_rect(bx + 8, by + 6, 126, 26, 0xFF090D19);
-        fb.draw_rect_border(bx + 8, by + 6, 126, 26, 0xFFFFE45C);
+        fb.fill_rect(bx + 8, by + 6, 134, 26, 0xFF090D19);
+        fb.draw_rect_border(bx + 8, by + 6, 134, 26, 0xFFFFE45C);
         fb.draw_text("ROOM CODE", bx + 14, by + 9, 1, 0xFF67E8F9);
-        fb.draw_text(&room.code, bx + 78, by + 10, 2, 0xFFFFE45C);
+        fb.draw_text(&room.code, bx + 80, by + 10, 2, 0xFFFFE45C);
 
-        let ep: String = room.endpoint.chars().take(34).collect();
-        fb.draw_text(&format!("SHARE: {}", ep), bx + 142, by + 8, 1, 0xFFCBD5E1);
+        fb.draw_text("SHARE THIS CODE WITH FRIENDS", bx + 150, by + 8, 1, 0xFFCBD5E1);
 
         let count = room.player_count();
         let (diff_lbl, diff_col) = match count {
-            0 | 1 => ("DIFF: WAITING (NEED 2+)", 0xFFF87171),
-            2 => ("2P CO-OP · ADAPTIVE +LITE", 0xFF4DE2FF),
-            3 => ("3P CO-OP · ADAPTIVE +MORE", 0xFFFFE45C),
-            _ => ("4P CO-OP · ADAPTIVE +MAX", 0xFFFF5D6C),
+            0 | 1 => ("WAITING FOR 2+ PLAYERS", 0xFFF87171),
+            2 => ("2P CO-OP · CHALLENGE UP", 0xFF4DE2FF),
+            3 => ("3P CO-OP · HARDER ENEMIES", 0xFFFFE45C),
+            _ => ("4P CO-OP · MAXIMUM CHALLENGE", 0xFFFF5D6C),
         };
-        fb.draw_text(diff_lbl, bx + 142, by + 22, 1, diff_col);
+        fb.draw_text(diff_lbl, bx + 150, by + 22, 1, diff_col);
 
         let ready_cnt = room.ready_count();
         let gate_col = if room.can_start() { 0xFF6EE7B7 } else { 0xFFFBBF24 };
@@ -287,7 +287,7 @@ impl RoomLobbyUi {
                 fb.fill_rect(cx, cy, cw, ch, 0xFF090D19);
                 fb.draw_rect_border(cx, cy, cw, ch, 0xFF1E293B);
                 fb.draw_text_centered(&format!("SLOT P{} — OPEN", slot + 1), cx + cw / 2, cy + 18, 1, 0xFF475569);
-                fb.draw_text_centered(&format!("JOIN CODE: {}", room.code), cx + cw / 2, cy + 31, 1, 0xFF334155);
+                fb.draw_text_centered(&format!("CODE: {}", room.code), cx + cw / 2, cy + 31, 1, 0xFF334155);
             }
         }
 
@@ -315,7 +315,7 @@ impl RoomLobbyUi {
         draw_avatar_mini_face(fb, 241, py + 8, self.avatar);
         fb.draw_text(self.avatar.label(), 252, py + 7, 1, self.avatar.trim_color());
         draw_small_btn(fb, buttons, 338, py + 4, 20, 14, "►", UiAction::RoomUiAction(ACT_AVATAR_NEXT));
-        draw_small_btn(fb, buttons, 366, py + 4, 98, 14, "DIFF: SYNCED", UiAction::RoomUiAction(ACT_TOGGLE_KEYPAD));
+        draw_small_btn(fb, buttons, 366, py + 4, 98, 14, "LIVE SYNC", UiAction::RoomUiAction(ACT_TOGGLE_KEYPAD));
 
         // Ready + Host Start Mission Bar
         let ay = 222;
