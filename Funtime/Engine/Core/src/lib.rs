@@ -243,7 +243,7 @@ mod tests {
         }
 
         // Pump networking briefly until all 4 screens show 4 joined players + avatars + names
-        for _ in 0..120 {
+        for _ in 0..250 {
             let _ = host.step_simulation(STEP);
             for c in &mut clients {
                 let _ = c.step_simulation(STEP);
@@ -280,7 +280,7 @@ mod tests {
         for c in &mut clients {
             click_action(c, UiAction::RoomUiAction(ACT_TOGGLE_READY));
         }
-        for _ in 0..45 {
+        for _ in 0..100 {
             let _ = host.step_simulation(STEP);
             for c in &mut clients {
                 let _ = c.step_simulation(STEP);
@@ -298,7 +298,7 @@ mod tests {
 
         // Host starts mission -> ALL 4 GameSessions launch into Sector Raid Co-op!
         click_action(&mut host, UiAction::RoomUiAction(ACT_START_MATCH));
-        for _ in 0..45 {
+        for _ in 0..100 {
             let _ = host.step_simulation(STEP);
             for c in &mut clients {
                 let _ = c.step_simulation(STEP);

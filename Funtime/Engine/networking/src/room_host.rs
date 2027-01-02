@@ -249,7 +249,7 @@ fn run_direct_host_loop(
         loop {
             match listener.accept() {
                 Ok((stream, _)) => {
-                    if pending.len() < 48 {
+                    if pending.len() < 256 {
                         if let Ok(p) = PendingHandshake::new(stream) {
                             pending.push(p);
                         }
@@ -442,7 +442,13 @@ fn run_direct_host_loop(
             }
         }
 
-        let sleep_ms = if core.info.in_game && !peers.is_empty() { 4 } else { 12 };
+        let sleep_ms = if !pending.is_empty() {
+            2
+        } else if core.info.in_game && !peers.is_empty() {
+            4
+        } else {
+            10
+        };
         thread::sleep(Duration::from_millis(sleep_ms));
     }
 }

@@ -150,7 +150,7 @@ fn run_relay_loop(listener: TcpListener, stop_rx: Option<Receiver<()>>) {
         loop {
             match listener.accept() {
                 Ok((stream, _)) => {
-                    if pending.len() < 128 {
+                    if pending.len() < 256 {
                         if let Ok(p) = PendingHandshake::new(stream) {
                             pending.push(p);
                         }
