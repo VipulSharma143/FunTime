@@ -62,6 +62,8 @@ pub struct RoomCardInfo {
     pub game_id: String,
     pub host_name: String,
     pub endpoint: String,
+    #[serde(default)]
+    pub public_endpoint: Option<String>,
     pub max_players: u8,
     pub in_game: bool,
     pub players: Vec<RoomPlayerMeta>,
@@ -78,6 +80,17 @@ impl RoomCardInfo {
 
     pub fn is_full(&self) -> bool {
         self.player_count() >= (self.max_players as usize).min(MAX_ROOM_PLAYERS)
+    }
+
+    pub fn has_open_slot(&self) -> bool {
+        !self.is_full()
+    }
+
+    pub fn best_share_endpoint(&self) -> &str {
+        self.public_endpoint
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&self.endpoint)
     }
 
     pub fn can_start(&self) -> bool {
@@ -215,6 +228,7 @@ mod tests {
             game_id: "pixel-raid".into(),
             host_name: "ALICE".into(),
             endpoint: "ws://127.0.0.1:7788".into(),
+            public_endpoint: None,
             max_players: 4,
             in_game: false,
             players: vec![meta(0, "ALICE", PlayerAvatar::Striker, true, true)],

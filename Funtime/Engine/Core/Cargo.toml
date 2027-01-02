@@ -11,6 +11,7 @@ path = "showcase/render_showcase.rs"
 [dependencies]
 funtime_utilities = { path = "../Utilities" }
 funtime_common = { path = "../Common" }
+funtime_networking = { path = "../networking" }
 sector_raid = { path = "../../Games/Sector Raid" }
 astro_viper = { path = "../../Games/Astro Viper" }
 serde = { version = "1.0", features = ["derive"] }

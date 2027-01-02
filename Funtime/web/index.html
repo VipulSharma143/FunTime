@@ -120,59 +120,97 @@
     <script src="mq_js_bundle.js"></script>
     <script>
       (function () {
-        let ws = null;
-        let state = 0; // 0=connecting, 1=open, 2=closed
-        let inbox = [];
-        let pendingFrame = null;
+        let nextId = 1;
+        const conns = new Map();
+        const urlParams = new URLSearchParams(window.location.search || "");
+
         miniquad_add_plugin({
           register_plugin: function (imp) {
             imp.env.funtime_ws_connect = function (ptr, len) {
               try {
-                if (ws) { try { ws.close(); } catch (_) {} }
-                inbox = [];
-                pendingFrame = null;
-                state = 0;
                 const url = UTF8ToString(ptr, len);
-                ws = new WebSocket(url);
-                ws.onopen = function () { state = 1; };
-                ws.onerror = function () { state = 2; };
-                ws.onclose = function () { state = 2; };
+                const id = nextId++;
+                const entry = {
+                  ws: null,
+                  state: 0, // 0=connecting, 1=open, 2=closed
+                  inbox: [],
+                  pendingFrame: null,
+                };
+                const ws = new WebSocket(url);
+                entry.ws = ws;
+                conns.set(id, entry);
+                ws.onopen = function () { entry.state = 1; };
+                ws.onerror = function () { entry.state = 2; };
+                ws.onclose = function () { entry.state = 2; };
                 ws.onmessage = function (ev) {
                   if (typeof ev.data === "string") {
-                    inbox.push(new TextEncoder().encode(ev.data));
+                    entry.inbox.push(new TextEncoder().encode(ev.data));
                   }
                 };
-                return 0;
+                return id;
               } catch (e) {
-                state = -1;
                 return -1;
               }
             };
-            imp.env.funtime_ws_state = function () { return ws ? state : -1; };
-            imp.env.funtime_ws_send = function (ptr, len) {
-              if (!ws || state !== 1) return -1;
+            imp.env.funtime_ws_state = function (id) {
+              const entry = conns.get(id);
+              return entry ? entry.state : -1;
+            };
+            imp.env.funtime_ws_send = function (id, ptr, len) {
+              const entry = conns.get(id);
+              if (!entry || entry.state !== 1) return -1;
               const txt = UTF8ToString(ptr, len);
-              ws.send(txt);
+              entry.ws.send(txt);
               return 0;
             };
-            imp.env.funtime_ws_pop_len = function () {
-              if (!pendingFrame && inbox.length > 0) pendingFrame = inbox.shift();
-              return pendingFrame ? pendingFrame.length : 0;
+            imp.env.funtime_ws_pop_len = function (id) {
+              const entry = conns.get(id);
+              if (!entry) return 0;
+              if (!entry.pendingFrame && entry.inbox.length > 0) {
+                entry.pendingFrame = entry.inbox.shift();
+              }
+              return entry.pendingFrame ? entry.pendingFrame.length : 0;
             };
-            imp.env.funtime_ws_pop_copy = function (ptr, cap) {
-              if (!pendingFrame) return 0;
-              const n = Math.min(pendingFrame.length, cap);
+            imp.env.funtime_ws_pop_copy = function (id, ptr, cap) {
+              const entry = conns.get(id);
+              if (!entry || !entry.pendingFrame) return 0;
+              const n = Math.min(entry.pendingFrame.length, cap);
               const dst = new Uint8Array(wasm_memory.buffer, ptr, n);
-              dst.set(pendingFrame.subarray(0, n));
-              pendingFrame = null;
+              dst.set(entry.pendingFrame.subarray(0, n));
+              entry.pendingFrame = null;
               return n;
             };
-            imp.env.funtime_ws_close = function () {
-              if (ws) { try { ws.close(); } catch (_) {} }
-              ws = null;
-              inbox = [];
-              pendingFrame = null;
-              state = -1;
+            imp.env.funtime_ws_close = function (id) {
+              const entry = conns.get(id);
+              if (!entry) return;
+              try { entry.ws.close(); } catch (_) {}
+              conns.delete(id);
+            };
+            imp.env.funtime_web_get_config = function (keyPtr, keyLen, outPtr, outCap) {
+              try {
+                const key = UTF8ToString(keyPtr, keyLen);
+                let val = urlParams.get(key) || "";
+                if (!val && key === "relay") {
+                  val = window.FUNTIME_RELAY_URL || localStorage.getItem("funtime_relay_url") || "";
+                }
+                if (!val) return 0;
+                const bytes = new TextEncoder().encode(val);
+                const n = Math.min(bytes.length, outCap);
+                new Uint8Array(wasm_memory.buffer, outPtr, n).set(bytes.subarray(0, n));
+                return n;
+              } catch (_) {
+                return 0;
+              }
+            };
+            imp.env.funtime_web_set_config = function (keyPtr, keyLen, valPtr, valLen) {
+              try {
+                const key = UTF8ToString(keyPtr, keyLen);
+                const val = UTF8ToString(valPtr, valLen);
+                if (key === "relay") {
+                  if (val) localStorage.setItem("funtime_relay_url", val);
+                  else localStorage.removeItem("funtime_relay_url");
+                }
+              } catch (_) {}
             };
           },
           version: 1,

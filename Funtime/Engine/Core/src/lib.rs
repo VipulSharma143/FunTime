@@ -1,6 +1,6 @@
 pub mod catalog;
 pub mod lobby;
-pub mod net;
+pub use funtime_networking as net;
 pub mod session;
 pub mod system;
 
@@ -329,5 +329,144 @@ mod tests {
         // Multiplayer run NEVER mutates/persists hi-score!
         assert_eq!(host.save.hi, 9123);
         let _ = PlayerAvatar::Striker;
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn test_room_card_anywhere_anytime_relay_drop_in_and_disconnect_sync() {
+        use crate::lobby::{ACT_CREATE_ROOM, ACT_JOIN_CODE, ACT_START_MATCH, ACT_TOGGLE_READY};
+        use crate::net::RelayHandle;
+        use funtime_common::SaveData;
+
+        let relay = RelayHandle::start_background("127.0.0.1:0").expect("start relay");
+        let relay_url = format!("ws://127.0.0.1:{}", relay.port);
+
+        let click_action = |sess: &mut GameSession, act: UiAction| {
+            let _ = sess.render_frame();
+            let b = sess
+                .buttons
+                .iter()
+                .find(|btn| btn.action == act)
+                .expect("expected room button present")
+                .clone();
+            assert!(sess.click_virtual(b.x as f32 + 2.0, b.y as f32 + 2.0));
+        };
+
+        let mut host = GameSession::from_save(
+            3001,
+            SaveData {
+                relay_url: Some(relay_url.clone()),
+                ..Default::default()
+            },
+            false,
+        );
+        host.skip_boot();
+        host.open_coop_rooms();
+        click_action(&mut host, UiAction::RoomUiAction(ACT_CREATE_ROOM));
+
+        for _ in 0..40 {
+            let _ = host.step_simulation(STEP);
+            if host
+                .room_lobby()
+                .and_then(|l| l.active_room())
+                .is_some_and(|r| r.code != "...")
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        let code = host
+            .room_lobby()
+            .and_then(|l| l.active_room())
+            .expect("host active room")
+            .code
+            .clone();
+        assert_ne!(code, "...");
+
+        // Player 2 joins via portable Room Card string (`FT-CODE@127.0.0.1:PORT`) without preset relay!
+        let mut p2 = GameSession::from_save(3002, SaveData::default(), false);
+        p2.skip_boot();
+        p2.open_coop_rooms();
+        if let Some(lobby) = p2.room_lobby_mut() {
+            lobby.player_name = "NOVA".into();
+            lobby.join_code = format!("FT-{code}@127.0.0.1:{}", relay.port);
+        }
+        click_action(&mut p2, UiAction::RoomUiAction(ACT_JOIN_CODE));
+
+        for _ in 0..40 {
+            let _ = host.step_simulation(STEP);
+            let _ = p2.step_simulation(STEP);
+            if host
+                .room_lobby()
+                .and_then(|l| l.active_room())
+                .is_some_and(|r| r.player_count() == 2)
+                && p2
+                    .room_lobby()
+                    .and_then(|l| l.active_room())
+                    .is_some_and(|r| r.player_count() == 2)
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+
+        click_action(&mut host, UiAction::RoomUiAction(ACT_TOGGLE_READY));
+        click_action(&mut p2, UiAction::RoomUiAction(ACT_TOGGLE_READY));
+        for _ in 0..40 {
+            let _ = host.step_simulation(STEP);
+            let _ = p2.step_simulation(STEP);
+            if host
+                .room_lobby()
+                .and_then(|l| l.active_room())
+                .is_some_and(|r| r.can_start())
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+
+        click_action(&mut host, UiAction::RoomUiAction(ACT_START_MATCH));
+        for _ in 0..40 {
+            let _ = host.step_simulation(STEP);
+            let _ = p2.step_simulation(STEP);
+            if host.is_playing() && p2.is_playing() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        assert!(host.is_playing() && p2.is_playing());
+
+        // Player 3 joins ANYTIME mid-match using portable Room Card!
+        let mut p3 = GameSession::from_save(3003, SaveData::default(), false);
+        p3.skip_boot();
+        p3.open_coop_rooms();
+        if let Some(lobby) = p3.room_lobby_mut() {
+            lobby.player_name = "ORION".into();
+            lobby.join_code = format!("{code}@127.0.0.1:{}", relay.port);
+        }
+        click_action(&mut p3, UiAction::RoomUiAction(ACT_JOIN_CODE));
+        for _ in 0..60 {
+            let _ = host.step_simulation(STEP);
+            let _ = p2.step_simulation(STEP);
+            let _ = p3.step_simulation(STEP);
+            if p3.is_playing() && host.coop_player_count() == 3 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        assert!(p3.is_playing(), "Late joiner entered active co-op match seamlessly");
+        assert_eq!(host.coop_player_count(), 3, "Host spawned drop-in player live");
+
+        // Player 2 leaves mid-match -> Host cleanly removes disconnected ghost from field
+        assert!(p2.on_hotkey(Hotkey::EjectDisc));
+        for _ in 0..40 {
+            let _ = host.step_simulation(STEP);
+            let _ = p3.step_simulation(STEP);
+            if host.coop_player_count() == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        assert_eq!(host.coop_player_count(), 2);
     }
 }

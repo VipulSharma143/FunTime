@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use funtime_common::{ClientNetMsg, RoomCardInfo, ServerNetMsg};
 
 use super::room_core::RoomLobbyCore;
-use super::ws_rfc6455::{server_handshake, HandshakeResult, WsConn};
+use super::ws_rfc6455::{PendingHandshake, PendingHandshakeStep, WsConn};
 
 struct RelayPeer {
     conn: WsConn,
@@ -59,7 +59,9 @@ pub fn run_relay_server(port: u16) -> io::Result<()> {
     let listener = TcpListener::bind(("0.0.0.0", port))?;
     listener.set_nonblocking(true)?;
     let actual_port = listener.local_addr()?.port();
-    println!("Funtime Ephemeral Relay listening on ws://0.0.0.0:{actual_port} (no saving, RAM-only rooms)");
+    println!(
+        "Funtime Ephemeral Relay listening on ws://0.0.0.0:{actual_port} (RAM-only rooms, /health & /room.json ready)"
+    );
     run_relay_loop(listener, None);
     Ok(())
 }
@@ -96,13 +98,12 @@ fn remove_from_room(
             let close = ServerNetMsg::RoomClosed {
                 reason: "HOST DISCONNECTED".into(),
             };
-            for (&s, &pid) in &room.slots {
+            for (&_s, &pid) in &room.slots {
                 if pid != peer_id {
                     if let Some(p) = peers.get_mut(&pid) {
                         p.membership = None;
                         send_msg(&mut p.conn, &close);
                     }
-                    let _ = s;
                 }
             }
         }
@@ -120,8 +121,17 @@ fn remove_from_room(
     }
 }
 
+fn collect_joinable_rooms(rooms: &HashMap<String, RelayRoom>) -> Vec<RoomCardInfo> {
+    rooms
+        .values()
+        .filter(|r| r.core.info.has_open_slot())
+        .map(|r| r.core.info.clone())
+        .collect()
+}
+
 fn run_relay_loop(listener: TcpListener, stop_rx: Option<Receiver<()>>) {
     let mut peers: HashMap<usize, RelayPeer> = HashMap::new();
+    let mut pending: Vec<PendingHandshake> = Vec::new();
     let mut rooms: HashMap<String, RelayRoom> = HashMap::new();
     let mut next_peer_id: usize = 1;
     let mut seed: u64 = SystemTime::now()
@@ -136,32 +146,46 @@ fn run_relay_loop(listener: TcpListener, stop_rx: Option<Receiver<()>>) {
             }
         }
 
+        // Accept pending sockets non-blockingly
         loop {
             match listener.accept() {
-                Ok((mut stream, _)) => {
-                    let list: Vec<RoomCardInfo> = rooms
-                        .values()
-                        .filter(|r| !r.core.info.in_game)
-                        .map(|r| r.core.info.clone())
-                        .collect();
-                    let list_json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
-                    match server_handshake(&mut stream, Some(&list_json)) {
-                        Ok(HandshakeResult::WebSocket) => {
-                            let id = next_peer_id;
-                            next_peer_id += 1;
-                            peers.insert(
-                                id,
-                                RelayPeer {
-                                    conn: WsConn::new(stream, false),
-                                    membership: None,
-                                },
-                            );
+                Ok((stream, _)) => {
+                    if pending.len() < 128 {
+                        if let Ok(p) = PendingHandshake::new(stream) {
+                            pending.push(p);
                         }
-                        Ok(HandshakeResult::HttpJsonRoomProbe) | Err(_) => {}
                     }
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(_) => break,
+            }
+        }
+
+        if !pending.is_empty() {
+            let list = collect_joinable_rooms(&rooms);
+            let list_json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
+            let mut idx = 0;
+            while idx < pending.len() {
+                match pending[idx].poll(Some(&list_json)) {
+                    Ok(PendingHandshakeStep::InProgress) => {
+                        idx += 1;
+                    }
+                    Ok(PendingHandshakeStep::WebSocket(conn)) => {
+                        pending.swap_remove(idx);
+                        let id = next_peer_id;
+                        next_peer_id += 1;
+                        peers.insert(
+                            id,
+                            RelayPeer {
+                                conn,
+                                membership: None,
+                            },
+                        );
+                    }
+                    Ok(PendingHandshakeStep::Done) | Err(_) => {
+                        pending.swap_remove(idx);
+                    }
+                }
             }
         }
 
@@ -173,6 +197,10 @@ fn run_relay_loop(listener: TcpListener, stop_rx: Option<Receiver<()>>) {
                 let Some(peer) = peers.get_mut(&pid) else {
                     continue;
                 };
+                if peer.conn.maybe_keepalive(false).is_err() {
+                    disconnected.push((pid, peer.membership.clone()));
+                    continue;
+                }
                 match peer.conn.poll_messages(true) {
                     Ok(m) => m,
                     Err(_) => {
@@ -221,11 +249,7 @@ fn run_relay_loop(listener: TcpListener, stop_rx: Option<Receiver<()>>) {
                 };
                 match cmsg {
                     ClientNetMsg::ListRooms => {
-                        let list: Vec<RoomCardInfo> = rooms
-                            .values()
-                            .filter(|r| !r.core.info.in_game)
-                            .map(|r| r.core.info.clone())
-                            .collect();
+                        let list = collect_joinable_rooms(&rooms);
                         if let Some(p) = peers.get_mut(&pid) {
                             send_msg(&mut p.conn, &ServerNetMsg::RoomList { rooms: list });
                         }
@@ -279,9 +303,15 @@ fn run_relay_loop(listener: TcpListener, stop_rx: Option<Receiver<()>>) {
                             remove_from_room(pid, &old_code, old_slot, &mut rooms, &mut peers);
                         }
                         let clean = funtime_common::sanitize_room_code(&code);
-                        if let Some(room) = rooms.get_mut(&clean) {
-                            match room.core.join_player(&clean, &name, avatar) {
-                                Ok(slot) => {
+                        let room_opt = if clean.is_empty() && rooms.len() == 1 {
+                            rooms.values_mut().next()
+                        } else {
+                            rooms.get_mut(&clean)
+                        };
+                        if let Some(room) = room_opt {
+                            let actual_code = room.core.info.code.clone();
+                            match room.core.join_player(&actual_code, &name, avatar) {
+                                Ok((slot, in_game)) => {
                                     room.slots.insert(slot, pid);
                                     let welcome = ServerNetMsg::Welcome {
                                         your_slot: slot,
@@ -290,9 +320,19 @@ fn run_relay_loop(listener: TcpListener, stop_rx: Option<Receiver<()>>) {
                                     let upd = ServerNetMsg::RoomUpdate {
                                         room: room.core.info.clone(),
                                     };
+                                    let seed = room.core.active_match_seed();
                                     if let Some(p) = peers.get_mut(&pid) {
-                                        p.membership = Some((clean.clone(), slot));
+                                        p.membership = Some((actual_code, slot));
                                         send_msg(&mut p.conn, &welcome);
+                                        if in_game {
+                                            send_msg(
+                                                &mut p.conn,
+                                                &ServerNetMsg::MatchStarted {
+                                                    room: room.core.info.clone(),
+                                                    seed,
+                                                },
+                                            );
+                                        }
                                     }
                                     broadcast_room(room, &mut peers, &upd);
                                 }
@@ -373,7 +413,7 @@ fn run_relay_loop(listener: TcpListener, stop_rx: Option<Receiver<()>>) {
         }
 
         let any_active = rooms.values().any(|r| r.core.info.in_game);
-        let sleep_ms = if any_active { 5 } else { 14 };
+        let sleep_ms = if any_active { 4 } else { 12 };
         thread::sleep(Duration::from_millis(sleep_ms));
     }
 }

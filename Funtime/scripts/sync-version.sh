@@ -85,7 +85,7 @@ mv "$TMP_GRADLE" "$GRADLE_FILE"
 if [[ -f "$CARGO_LOCK" ]]; then
   TMP_LOCK="$(mktemp)"
   awk -v ver="$VER" '
-    /^name = "(funtime_utilities|funtime_common|sector_raid|astro_viper|funtime_core|pixel_raid_app|pixel_raid_tui|pixel_raid_launcher)"$/ { upd=1 }
+    /^name = "(funtime_utilities|funtime_common|funtime_networking|sector_raid|astro_viper|funtime_core|pixel_raid_app|pixel_raid_tui|pixel_raid_launcher)"$/ { upd=1 }
     upd && /^version = / {
       sub(/"[^"]+"/, "\"" ver "\"")
       upd=0

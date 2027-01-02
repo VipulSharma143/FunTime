@@ -1,0 +1,10 @@
+[package]
+name = "funtime_networking"
+version.workspace = true
+edition.workspace = true
+description = "Funtime Engine Networking: RFC 6455 WebSocket, NAT/UPnP/STUN, Ephemeral Room Relay, Direct Host & Discovery"
+
+[dependencies]
+funtime_common = { path = "../Common" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

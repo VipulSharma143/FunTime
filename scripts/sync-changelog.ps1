@@ -107,7 +107,7 @@ function Get-DriftReasons($Info) {
 
     if (Test-Path $CargoLockPath) {
         $lock = Read-Utf8 $CargoLockPath
-        foreach ($pkg in @("funtime_utilities", "funtime_common", "sector_raid", "astro_viper", "funtime_core", "pixel_raid_app", "pixel_raid_tui", "pixel_raid_launcher")) {
+        foreach ($pkg in @("funtime_utilities", "funtime_common", "funtime_networking", "sector_raid", "astro_viper", "funtime_core", "pixel_raid_app", "pixel_raid_tui", "pixel_raid_launcher")) {
             $lm = [regex]::Match($lock, "(?ms)\[\[package\]\]\s+name\s*=\s*`"$pkg`"\s+version\s*=\s*`"([^`"]+)`"")
             if ($lm.Success -and $lm.Groups[1].Value -ne $ver) {
                 $reasons.Add("Funtime/Cargo.lock crate '$pkg' is at '$($lm.Groups[1].Value)'")

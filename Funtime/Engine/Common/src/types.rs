@@ -247,6 +247,8 @@ pub struct SaveData {
     pub last_disc: usize,
     #[serde(default)]
     pub controls: BTreeMap<String, GameControls>,
+    #[serde(default)]
+    pub relay_url: Option<String>,
 }
 
 impl SaveData {

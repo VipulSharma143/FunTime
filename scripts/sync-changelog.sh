@@ -104,7 +104,7 @@ collect_drift_reasons() {
 
   if [[ -f "$CARGO_LOCK" ]]; then
     lock_mismatch="$(awk -v ver="$TOP_VER" '
-      /^name = "(funtime_utilities|funtime_common|sector_raid|astro_viper|funtime_core|pixel_raid_app|pixel_raid_tui|pixel_raid_launcher)"$/ { n=$3; gsub(/"/, "", n); upd=1; next }
+      /^name = "(funtime_utilities|funtime_common|funtime_networking|sector_raid|astro_viper|funtime_core|pixel_raid_app|pixel_raid_tui|pixel_raid_launcher)"$/ { n=$3; gsub(/"/, "", n); upd=1; next }
       upd && /^version = / { v=$3; gsub(/"/, "", v); if (v != ver) { print n "=" v; exit } upd=0 }
     ' "$CARGO_LOCK")"
     if [[ -n "$lock_mismatch" ]]; then

@@ -116,6 +116,35 @@ impl GameSession {
         }
     }
 
+    pub fn paste_text(&mut self, raw: &str) {
+        if let SessionMode::RoomLobby(l) = &mut self.mode {
+            l.apply_pasted_text(raw);
+        }
+    }
+
+    pub fn take_clipboard_copy(&mut self) -> Option<String> {
+        if let SessionMode::RoomLobby(l) = &mut self.mode {
+            l.take_clipboard_copy()
+        } else {
+            None
+        }
+    }
+
+    pub fn take_clipboard_paste_request(&mut self) -> bool {
+        if let SessionMode::RoomLobby(l) = &mut self.mode {
+            l.take_clipboard_paste_request()
+        } else {
+            false
+        }
+    }
+
+    pub fn coop_player_count(&self) -> usize {
+        match &self.mode {
+            SessionMode::CoopMatch(c) => c.cart.game.player_count(),
+            _ => 0,
+        }
+    }
+
     #[inline]
     pub fn active_disc_id(&self) -> &'static str {
         if let Some(menu) = &self.controls_menu {
@@ -228,7 +257,11 @@ impl GameSession {
         self.acc = 0.0;
         self.input = InputState::default();
         self.audio_queue.push(AudioEvent::StopMusic);
-        self.mode = SessionMode::RoomLobby(Box::new(RoomLobbyUi::new(self.seed, self.show_touch)));
+        self.mode = SessionMode::RoomLobby(Box::new(RoomLobbyUi::new_with_saved_relay(
+            self.seed,
+            self.show_touch,
+            self.save.relay_url.as_deref(),
+        )));
     }
 
     #[inline]
@@ -712,6 +745,7 @@ impl GameSession {
         let mut pending_out: Option<StepOutcome> = None;
         let mut skip_boot = false;
         let mut room_outcome: Option<RoomLobbyOutcome> = None;
+        let mut relay_save: Option<Option<String>> = None;
         let mut coop_exit_to_lobby: Option<(funtime_common::RoomCardInfo, bool)> = None;
 
         match &mut self.mode {
@@ -724,6 +758,9 @@ impl GameSession {
             }
             SessionMode::CdPlayer(cd) => launch_idx = cd.step(dt),
             SessionMode::RoomLobby(lobby) => {
+                if let Some(new_relay) = lobby.take_relay_save() {
+                    relay_save = Some(new_relay);
+                }
                 let out = lobby.step(dt);
                 if !matches!(out, RoomLobbyOutcome::None) {
                     room_outcome = Some(out);
@@ -771,6 +808,12 @@ impl GameSession {
         }
         if let Some(out) = pending_out {
             self.apply_outcome(out);
+        }
+        if let Some(new_relay) = relay_save {
+            if self.save.relay_url != new_relay {
+                self.save.relay_url = new_relay;
+                self.save();
+            }
         }
         if let Some(rout) = room_outcome {
             match rout {

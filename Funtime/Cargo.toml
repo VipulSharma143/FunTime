@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "Engine/Utilities",
     "Engine/Common",
+    "Engine/networking",
     "Engine/Core",
     "Games/Sector Raid",
     "Games/Astro Viper",
@@ -12,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 
 [profile.release]

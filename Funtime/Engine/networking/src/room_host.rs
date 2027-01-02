@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, TcpListener, UdpSocket};
+use std::net::{Ipv4Addr, TcpListener, UdpSocket};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -8,11 +8,12 @@ use std::time::{Duration, Instant};
 
 use funtime_common::{
     generate_room_code, ClientNetMsg, LanBeaconPacket, PlayerAvatar, RoomCardInfo, ServerNetMsg,
-    DEFAULT_RELAY_PORT, LAN_DISCOVERY_PORT, MAX_ROOM_PLAYERS,
+    DEFAULT_RELAY_PORT, MAX_ROOM_PLAYERS,
 };
 
+use super::nat::{detect_local_ipv4, lan_broadcast_addrs, probe_and_map_nat_async, UpnpLease};
 use super::room_core::RoomLobbyCore;
-use super::ws_rfc6455::{server_handshake, HandshakeResult, WsConn};
+use super::ws_rfc6455::{PendingHandshake, PendingHandshakeStep, WsConn};
 
 #[derive(Debug)]
 pub enum HostInbound {
@@ -32,7 +33,7 @@ pub enum HostCommand {
     Shutdown,
 }
 
-/// Authoritative in-memory LAN/Localhost WebSocket host handle (zero persistence).
+/// Authoritative in-memory LAN + UPnP Direct Internet WebSocket host handle (zero persistence).
 pub struct DirectHostHandle {
     pub code: String,
     pub endpoint: String,
@@ -67,7 +68,8 @@ impl DirectHostHandle {
             .local_addr()
             .map_err(|e| format!("HOST ADDR ERROR: {e}"))?
             .port();
-        let ip = detect_local_ipv4().unwrap_or(Ipv4Addr::LOCALHOST);
+        let local_ip = detect_local_ipv4();
+        let ip = local_ip.unwrap_or(Ipv4Addr::LOCALHOST);
         let endpoint = format!("ws://{ip}:{port}");
         let code = generate_room_code(seed ^ ((port as u64) << 16));
 
@@ -88,7 +90,7 @@ impl DirectHostHandle {
         let join = thread::Builder::new()
             .name("funtime-room-host".into())
             .spawn(move || {
-                run_direct_host_loop(listener, core, cmd_rx, in_tx, port);
+                run_direct_host_loop(listener, core, cmd_rx, in_tx, local_ip, port);
             })
             .map_err(|e| format!("HOST THREAD FAILED: {e}"))?;
 
@@ -131,21 +133,6 @@ impl Drop for DirectHostHandle {
     }
 }
 
-pub fn detect_local_ipv4() -> Option<Ipv4Addr> {
-    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
-        if sock.connect("192.0.2.1:80").is_ok() {
-            if let Ok(addr) = sock.local_addr() {
-                if let IpAddr::V4(v4) = addr.ip() {
-                    if !v4.is_loopback() && !v4.is_unspecified() {
-                        return Some(v4);
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
 struct PeerConn {
     conn: WsConn,
     slot: Option<u8>,
@@ -163,9 +150,11 @@ fn run_direct_host_loop(
     mut core: RoomLobbyCore,
     cmd_rx: Receiver<HostCommand>,
     in_tx: Sender<HostInbound>,
-    _port: u16,
+    local_ip: Option<Ipv4Addr>,
+    port: u16,
 ) {
     let mut peers: HashMap<usize, PeerConn> = HashMap::new();
+    let mut pending: Vec<PendingHandshake> = Vec::new();
     let mut next_peer_id: usize = 1;
     let room_json_cache = Arc::new(Mutex::new(
         serde_json::to_string(&core.info).unwrap_or_else(|_| "{}".into()),
@@ -175,6 +164,10 @@ fn run_direct_host_loop(
     if let Some(ref s) = udp_beacon {
         let _ = s.set_broadcast(true);
     }
+    let broadcast_addrs = lan_broadcast_addrs(local_ip);
+
+    let mut nat_rx = Some(probe_and_map_nat_async(local_ip, port));
+    let mut upnp_lease: Option<UpnpLease> = None;
 
     loop {
         while let Ok(cmd) = cmd_rx.try_recv() {
@@ -185,6 +178,9 @@ fn run_direct_host_loop(
                     };
                     for peer in peers.values_mut() {
                         send_ws_msg(&mut peer.conn, &close);
+                    }
+                    if let Some(lease) = upnp_lease.take() {
+                        lease.unmap();
                     }
                     return;
                 }
@@ -221,24 +217,39 @@ fn run_direct_host_loop(
             }
         }
 
-        // Accept pending TCP connections quickly
+        // Poll non-blocking UPnP / STUN internet mapping result
+        if let Some(ref rx) = nat_rx {
+            if let Ok(res) = rx.try_recv() {
+                nat_rx = None;
+                if let Some(lease) = res.upnp_lease {
+                    let pub_ep = format!("ws://{}:{port}", lease.external_ip);
+                    upnp_lease = Some(lease);
+                    if core.info.public_endpoint.as_deref() != Some(&pub_ep) {
+                        core.info.public_endpoint = Some(pub_ep);
+                        *room_json_cache.lock().unwrap() =
+                            serde_json::to_string(&core.info).unwrap_or_else(|_| "{}".into());
+                        let upd = ServerNetMsg::RoomUpdate {
+                            room: core.info.clone(),
+                        };
+                        for peer in peers.values_mut() {
+                            if peer.slot.is_some() {
+                                send_ws_msg(&mut peer.conn, &upd);
+                            }
+                        }
+                        let _ = in_tx.send(HostInbound::ServerEvent(upd));
+                    }
+                }
+            }
+        }
+
+        // Queue incoming TCP sockets without blocking
         loop {
             match listener.accept() {
-                Ok((mut stream, _)) => {
-                    let snapshot_json = room_json_cache.lock().unwrap().clone();
-                    match server_handshake(&mut stream, Some(&snapshot_json)) {
-                        Ok(HandshakeResult::WebSocket) => {
-                            let id = next_peer_id;
-                            next_peer_id += 1;
-                            peers.insert(
-                                id,
-                                PeerConn {
-                                    conn: WsConn::new(stream, false),
-                                    slot: None,
-                                },
-                            );
+                Ok((stream, _)) => {
+                    if pending.len() < 48 {
+                        if let Ok(p) = PendingHandshake::new(stream) {
+                            pending.push(p);
                         }
-                        Ok(HandshakeResult::HttpJsonRoomProbe) | Err(_) => {}
                     }
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
@@ -246,7 +257,27 @@ fn run_direct_host_loop(
             }
         }
 
-        // Poll connected peers
+        // Progress non-blocking handshakes
+        let snapshot_json = room_json_cache.lock().unwrap().clone();
+        let mut idx = 0;
+        while idx < pending.len() {
+            match pending[idx].poll(Some(&snapshot_json)) {
+                Ok(PendingHandshakeStep::InProgress) => {
+                    idx += 1;
+                }
+                Ok(PendingHandshakeStep::WebSocket(conn)) => {
+                    pending.swap_remove(idx);
+                    let id = next_peer_id;
+                    next_peer_id += 1;
+                    peers.insert(id, PeerConn { conn, slot: None });
+                }
+                Ok(PendingHandshakeStep::Done) | Err(_) => {
+                    pending.swap_remove(idx);
+                }
+            }
+        }
+
+        // Poll connected peers + keepalive
         let peer_ids: Vec<usize> = peers.keys().copied().collect();
         let mut to_remove: Vec<(usize, Option<u8>)> = Vec::new();
         let mut room_dirty = false;
@@ -256,6 +287,10 @@ fn run_direct_host_loop(
                 let Some(peer) = peers.get_mut(&id) else {
                     continue;
                 };
+                if peer.conn.maybe_keepalive(false).is_err() {
+                    to_remove.push((id, peer.slot));
+                    continue;
+                }
                 match peer.conn.poll_messages(true) {
                     Ok(m) => m,
                     Err(_) => {
@@ -275,7 +310,8 @@ fn run_direct_host_loop(
                             continue;
                         }
                         match core.join_player(&code, &name, avatar) {
-                            Ok(slot) => {
+                            Ok((slot, in_game)) => {
+                                let seed = core.active_match_seed();
                                 if let Some(peer) = peers.get_mut(&id) {
                                     peer.slot = Some(slot);
                                     send_ws_msg(
@@ -285,6 +321,15 @@ fn run_direct_host_loop(
                                             room: core.info.clone(),
                                         },
                                     );
+                                    if in_game {
+                                        send_ws_msg(
+                                            &mut peer.conn,
+                                            &ServerNetMsg::MatchStarted {
+                                                room: core.info.clone(),
+                                                seed,
+                                            },
+                                        );
+                                    }
                                 }
                                 room_dirty = true;
                             }
@@ -378,8 +423,8 @@ fn run_direct_host_loop(
             let _ = in_tx.send(HostInbound::ServerEvent(upd));
         }
 
-        // Broadcast ephemeral LAN Room Card beacon once per second while waiting in lobby
-        if !core.info.in_game && last_beacon.elapsed() >= Duration::from_secs(1) {
+        // Broadcast ephemeral LAN Room Card beacon while room has open slots
+        if !core.info.is_full() && last_beacon.elapsed() >= Duration::from_secs(1) {
             last_beacon = Instant::now();
             if let Some(ref sock) = udp_beacon {
                 let pkt = LanBeaconPacket {
@@ -387,13 +432,14 @@ fn run_direct_host_loop(
                     room: core.info.clone(),
                 };
                 if let Ok(bytes) = serde_json::to_vec(&pkt) {
-                    let _ = sock.send_to(&bytes, ("255.255.255.255", LAN_DISCOVERY_PORT));
-                    let _ = sock.send_to(&bytes, ("127.0.0.1", LAN_DISCOVERY_PORT));
+                    for addr in &broadcast_addrs {
+                        let _ = sock.send_to(&bytes, addr);
+                    }
                 }
             }
         }
 
-        let sleep_ms = if core.info.in_game && !peers.is_empty() { 5 } else { 14 };
+        let sleep_ms = if core.info.in_game && !peers.is_empty() { 4 } else { 12 };
         thread::sleep(Duration::from_millis(sleep_ms));
     }
 }

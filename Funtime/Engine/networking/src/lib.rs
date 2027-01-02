@@ -1,6 +1,9 @@
 pub mod client;
+pub mod room_card;
 pub mod room_core;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod nat;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod relay;
 #[cfg(not(target_arch = "wasm32"))]
@@ -9,56 +12,22 @@ pub mod room_host;
 pub mod ws_rfc6455;
 
 pub use client::PlatformWsClient;
+pub use room_card::{
+    configured_relay_url, format_room_card_share, normalize_relay_url, parse_room_target,
+    RoomJoinTarget,
+};
 pub use room_core::RoomLobbyCore;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use client::{scan_rooms_async, scan_rooms_sync_for_code};
+#[cfg(target_arch = "wasm32")]
+pub use client::{web_get_config, web_set_config};
+#[cfg(not(target_arch = "wasm32"))]
+pub use nat::{detect_local_ipv4, lan_broadcast_addrs, probe_and_map_nat_async, query_stun_public_ipv4, NatProbeResult, UpnpLease};
 #[cfg(not(target_arch = "wasm32"))]
 pub use relay::{run_relay_server, RelayHandle};
 #[cfg(not(target_arch = "wasm32"))]
-pub use room_host::{detect_local_ipv4, DirectHostHandle, HostInbound};
-
-/// Resolves an optional online WebSocket relay URL from `FUNTIME_RELAY_URL` (runtime env or build-time `vars.FUNTIME_RELAY_URL`).
-pub fn configured_relay_url() -> Option<String> {
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Ok(rt) = std::env::var("FUNTIME_RELAY_URL") {
-        if let Some(norm) = normalize_relay_url(&rt, false) {
-            return Some(norm);
-        }
-    }
-    if let Some(ct) = option_env!("FUNTIME_RELAY_URL") {
-        return normalize_relay_url(ct, cfg!(target_arch = "wasm32"));
-    }
-    None
-}
-
-/// Normalizes a configured relay URL across browser (`wss://443`) and native/Android (`ws://7788`).
-pub fn normalize_relay_url(raw: &str, is_wasm: bool) -> Option<String> {
-    let trimmed = raw.trim().trim_end_matches('/');
-    if trimmed.is_empty() {
-        return None;
-    }
-    if is_wasm {
-        if trimmed.starts_with("wss://") || trimmed.starts_with("ws://") {
-            Some(trimmed.to_string())
-        } else {
-            Some(format!("wss://{trimmed}"))
-        }
-    } else if let Some(host_rest) = trimmed.strip_prefix("wss://") {
-        let host = host_rest.split('/').next().unwrap_or(host_rest);
-        if host.contains(':') {
-            Some(format!("ws://{host}"))
-        } else {
-            Some(format!("ws://{host}:{}", funtime_common::DEFAULT_RELAY_PORT))
-        }
-    } else if trimmed.starts_with("ws://") {
-        Some(trimmed.to_string())
-    } else if trimmed.contains(':') {
-        Some(format!("ws://{trimmed}"))
-    } else {
-        Some(format!("ws://{trimmed}:{}", funtime_common::DEFAULT_RELAY_PORT))
-    }
-}
+pub use room_host::{DirectHostHandle, HostInbound};
 
 #[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]
 mod tests {
@@ -203,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn ephemeral_relay_supports_room_creation_joining_ready_gate_and_forwarding() {
+    fn ephemeral_relay_supports_room_creation_joining_ready_gate_drop_in_and_forwarding() {
         let relay = RelayHandle::start_background("127.0.0.1:0").expect("start relay");
         let url = format!("ws://127.0.0.1:{}", relay.port);
 
@@ -250,6 +219,26 @@ mod tests {
             ServerNetMsg::MatchStarted { .. } => Some(()),
             _ => None,
         });
+
+        // Player 3 joins ANYTIME mid-match using Room Card code -> gets Welcome + MatchStarted!
+        let mut p3 = PlatformWsClient::connect(&url, 33).unwrap();
+        p3.send_client(&ClientNetMsg::ListRooms).unwrap();
+        let listed_live = poll_until(&mut p3, |m| match m {
+            ServerNetMsg::RoomList { rooms } => Some(rooms.clone()),
+            _ => None,
+        });
+        assert!(listed_live.iter().any(|r| r.code == code && r.in_game));
+        p3.send_client(&ClientNetMsg::JoinRoom {
+            code: code.clone(),
+            name: "orion".into(),
+            avatar: PlayerAvatar::Viper,
+        })
+        .unwrap();
+        let _ = poll_until(&mut p3, |m| match m {
+            ServerNetMsg::MatchStarted { room, .. } if room.players.len() == 3 => Some(()),
+            _ => None,
+        });
+
         p2.send_client(&ClientNetMsg::PlayerInput {
             seq: 9,
             input: InputState { left: true, ..Default::default() },
@@ -270,5 +259,26 @@ mod tests {
         let mut resp = String::new();
         let _ = h.read_to_string(&mut resp);
         assert!(resp.contains("200 OK") && resp.ends_with("ok"));
+    }
+
+    #[test]
+    fn relay_url_normalization_maps_browser_and_native_cleanly() {
+        assert_eq!(
+            normalize_relay_url("wss://funtime-relay.fly.dev", true).as_deref(),
+            Some("wss://funtime-relay.fly.dev")
+        );
+        assert_eq!(
+            normalize_relay_url("wss://funtime-relay.fly.dev:443", false).as_deref(),
+            Some("ws://funtime-relay.fly.dev:7788")
+        );
+        assert_eq!(
+            normalize_relay_url("wss://funtime-relay.fly.dev", false).as_deref(),
+            Some("ws://funtime-relay.fly.dev:7788")
+        );
+        assert_eq!(
+            normalize_relay_url("funtime-relay.example.com", false).as_deref(),
+            Some("ws://funtime-relay.example.com:7788")
+        );
+        assert_eq!(normalize_relay_url("   ", false), None);
     }
 }

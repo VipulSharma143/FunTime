@@ -57,6 +57,66 @@ impl Game {
         self.audio_events.push(AudioEvent::StartMusic);
     }
 
+    /// Synchronizes live co-op players during an active match when teammates drop in or disconnect.
+    pub fn sync_coop_roster(&mut self, roster: &[RoomPlayerMeta]) {
+        let mut active: Vec<RoomPlayerMeta> =
+            roster.iter().filter(|m| m.connected).cloned().collect();
+        active.sort_by_key(|m| m.slot);
+        if active.is_empty() {
+            return;
+        }
+        self.is_coop = self.is_coop || active.len() >= 2;
+
+        // Update host slot 0 metadata cleanly
+        if let Some(h) = active.iter().find(|m| m.slot == 0) {
+            self.player.name = h.name.clone();
+            self.player.avatar = h.avatar;
+        }
+
+        // Preserve existing non-host player entities that are still connected
+        let mut updated_extras: Vec<PlayerState> = Vec::new();
+        let (anchor_x, anchor_y, _, _, _, _) = self.nearest_living_player(self.player.x, self.player.y);
+        let anchor_y = (anchor_y - PLAYER_H * 0.5).clamp(24.0, GROUND_ROW as f32 * TILE_F - PLAYER_H);
+
+        for meta in active.into_iter().filter(|m| m.slot != 0) {
+            if let Some(mut existing) = self
+                .extra_players
+                .iter()
+                .find(|p| p.slot == meta.slot)
+                .cloned()
+            {
+                existing.name = meta.name;
+                existing.avatar = meta.avatar;
+                updated_extras.push(existing);
+            } else {
+                // New drop-in teammate joins beside the team with fresh hearts & brief spawn shield
+                let mut joined = Self::make_player_with_meta(
+                    (anchor_x - PLAYER_W * 0.5 + meta.slot as f32 * 8.0)
+                        .clamp(16.0, (self.level.width - 24.0).max(24.0)),
+                    anchor_y,
+                    meta.slot,
+                    meta.name.clone(),
+                    meta.avatar,
+                );
+                joined.invuln = 2.0;
+                joined.has_cp = self.player.has_cp;
+                joined.spawn_x = self.player.spawn_x;
+                joined.spawn_y = self.player.spawn_y;
+                self.floaters.push(Floater {
+                    x: joined.x + joined.w * 0.5,
+                    y: joined.y - 6.0,
+                    text: format!("{} JOINED!", meta.name),
+                    life: 1.5,
+                    color: meta.avatar.accent_color(),
+                });
+                self.puff(joined.x + joined.w * 0.5, joined.y + joined.h * 0.5, meta.avatar.accent_color(), 8);
+                updated_extras.push(joined);
+            }
+        }
+        self.extra_players = updated_extras;
+        self.difficulty.set_player_count(self.player_count());
+    }
+
     pub fn tick_coop(
         &mut self,
         dt: f32,

@@ -2,6 +2,17 @@
 
 All notable player-facing updates to **Funtime** are documented in this file.
 
+## [0.1.1] - 2027-01-02
+### Added
+- **Play With Room Cards From Anywhere, Anytime:** Room Cards now support **Drop-In Mid-Match** (friends can join an open slot even after a mission has already started), **Direct Internet UPnP/STUN Hosting** (automatic router port-mapping with shareable `CODE@IP:PORT` Room Cards when no relay server is set), and **One-Click Copy / Paste Room Cards** (`COPY CARD`, `PASTE`, and `Ctrl+V`).
+- **Custom In-Game Relay URL Support:** Added a quick **RELAY** bar in the Multiplayer screen (plus `?relay=` and `?room=` invite link parameters in the Web edition) so players can connect through any Relay Server anytime without reinstalling.
+- **Dedicated Engine Networking Layer (`Funtime/Engine/networking`):** Consolidated all WebSocket, NAT traversal, room card resolution, relay hosting, and direct peer hosting logic into a modular `Engine/networking` package.
+
+### Fixed
+- **Android Multiplayer Network Permissions:** Enabled Android Internet, Wi-Fi state, and LAN multicast permissions plus soft-keyboard & clipboard integration so Android players can host and join Room Cards seamlessly.
+- **Web Browser Room Discovery & Multi-Socket Stability:** Fixed WebAssembly Open Rooms scanning and isolated WebSocket handles so refreshing room lists never drops an active room connection.
+- **Live Disconnect Cleanup & Auto-Reconnect:** Dropping players no longer freeze co-op camera scroll or ghost-fire, and remote players automatically attempt reconnection on brief network hiccups; non-blocking handshakes, fragmented frame reassembly, and ping keepalives prevent slow probes from stalling matches.
+
 ## [0.1.0] - 2027-01-01
 ### Added
 - **2-to-4 Player Co-op Multiplayer (Sector Raid):** Team up with 2 to 4 players in the new **MULTIPLAYER** screen — just create a room and share the 4-letter **Room Code**, or enter a friend's Room Code to jump straight in (no technical addresses or port setup shown).

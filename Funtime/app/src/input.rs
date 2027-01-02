@@ -10,6 +10,7 @@ pub struct AppInputState {
     editor_drag_elem: Option<TouchElement>,
     editor_drag_touch_id: Option<u64>,
     editor_drag_offset: (f32, f32),
+    prev_text_active: bool,
 }
 
 pub fn viewport_rect() -> (f32, f32, f32, f32) {
@@ -197,6 +198,22 @@ fn handle_touch_editor_input(
 }
 
 pub fn poll_app_input(session: &mut GameSession, vp: (f32, f32, f32, f32), state: &mut AppInputState) {
+    // Sync clipboard requests from Room Card Lobby across Desktop / Android / Web
+    if let Some(copy_text) = session.take_clipboard_copy() {
+        macroquad::miniquad::window::clipboard_set(&copy_text);
+    }
+    if session.take_clipboard_paste_request() {
+        if let Some(clip) = macroquad::miniquad::window::clipboard_get() {
+            session.paste_text(&clip);
+        }
+    }
+
+    let text_active_now = session.is_text_input_active();
+    if cfg!(target_os = "android") && text_active_now != state.prev_text_active {
+        macroquad::miniquad::window::show_keyboard(text_active_now);
+    }
+    state.prev_text_active = text_active_now;
+
     // 1. Key Capture Mode inside Controls Settings
     if session.is_capturing_key() {
         if is_key_pressed(KeyCode::Escape) {
@@ -212,14 +229,23 @@ pub fn poll_app_input(session: &mut GameSession, vp: (f32, f32, f32, f32), state
 
     let touches_list = touches();
 
-    // 2. Text input mode for Room Card Lobby (Name, Room Code, Server Addr)
+    // 2. Text input mode for Room Card Lobby (Name, Room Code/Card, Relay Addr)
     if session.is_text_input_active() {
+        let ctrl_or_cmd = is_key_down(KeyCode::LeftControl)
+            || is_key_down(KeyCode::RightControl)
+            || is_key_down(KeyCode::LeftSuper)
+            || is_key_down(KeyCode::RightSuper);
+        if ctrl_or_cmd && is_key_pressed(KeyCode::V) {
+            if let Some(clip) = macroquad::miniquad::window::clipboard_get() {
+                session.paste_text(&clip);
+            }
+        }
         while let Some(ch) = get_char_pressed() {
             if ch == '\x08' || ch == '\x7f' {
                 session.on_text_backspace();
             } else if ch == '\r' || ch == '\n' {
                 session.on_nav(NavKey::Confirm);
-            } else {
+            } else if !ctrl_or_cmd {
                 session.on_text_char(ch);
             }
         }

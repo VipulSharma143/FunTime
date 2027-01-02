@@ -192,6 +192,7 @@ mod tests {
             gfx: GfxSettings::default(),
             last_disc: 1,
             controls: BTreeMap::new(),
+            relay_url: None,
         };
         std::fs::write(&legacy_file, serde_json::to_string(&old).unwrap()).unwrap();
 
@@ -207,6 +208,7 @@ mod tests {
             gfx: GfxSettings::default(),
             last_disc: 0,
             controls: BTreeMap::new(),
+            relay_url: None,
         };
         std::fs::write(&primary_file, serde_json::to_string(&newer).unwrap()).unwrap();
         let reloaded = load_save_from_paths(Some(&primary_file), Some(&legacy_file));

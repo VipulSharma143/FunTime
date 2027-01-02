@@ -1,4 +1,5 @@
 use crate::lobby::{CoopNetLink, MatchLaunchPayload, RoomLobbyUi};
+use crate::net::PlatformWsClient;
 use crate::system::BootScreen;
 use funtime_common::{
     ArcadeGame, AudioEvent, ClientNetMsg, Hotkey, InputState, Mode, NavKey, PlayerAvatar,
@@ -26,6 +27,9 @@ pub struct CoopMatchSession {
     pub(super) pending_net_audio: Vec<AudioEvent>,
     pub(super) broadcast_tick_counter: u8,
     pub(super) input_seq: u32,
+    pub(super) reconnecting: bool,
+    pub(super) reconnect_t: f32,
+    pub(super) reconnect_attempts: u8,
 }
 
 impl CoopMatchSession {
@@ -36,6 +40,7 @@ impl CoopMatchSession {
             gfx: save.gfx.clone(),
             last_disc: 0,
             controls: Default::default(),
+            relay_url: None,
         };
         let mut cart = PixelRaidCartridge::new(payload.seed as u64, &ephem_save);
         cart.game
@@ -59,6 +64,9 @@ impl CoopMatchSession {
             pending_net_audio: init_audio,
             broadcast_tick_counter: 0,
             input_seq: 0,
+            reconnecting: false,
+            reconnect_t: 0.0,
+            reconnect_attempts: 0,
         }
     }
 
@@ -67,6 +75,25 @@ impl CoopMatchSession {
         let net = self.cart.game.export_net_state(false);
         if let Ok(json) = serde_json::to_string(&net) {
             self.link.broadcast_game_state(json);
+        }
+    }
+
+    fn apply_roster_update(&mut self, room: RoomCardInfo) {
+        self.room = room.clone();
+        if self.local_slot == 0 {
+            for slot in 1..4usize {
+                let connected = room
+                    .players
+                    .iter()
+                    .any(|p| p.slot as usize == slot && p.connected);
+                if !connected {
+                    self.peer_inputs[slot] = InputState::default();
+                    self.peer_jumps[slot] = false;
+                    self.peer_cycles[slot] = false;
+                }
+            }
+            self.cart.game.sync_coop_roster(&room.players);
+            self.broadcast_snapshot();
         }
     }
 }
@@ -94,6 +121,8 @@ impl GameSession {
                         coop.broadcast_snapshot();
                     }
                     h
+                } else if key == Hotkey::BackOrPause {
+                    coop.cart.on_hotkey(Hotkey::ToggleGfx, &mut out)
                 } else {
                     false
                 }
@@ -199,6 +228,9 @@ impl GameSession {
         coop.cart.set_perf_tier(&self.perf);
         let is_host = coop.local_slot == 0;
 
+        let mut lost_link = false;
+        let mut roster_updates: Vec<RoomCardInfo> = Vec::new();
+
         match &mut coop.link {
             #[cfg(not(target_arch = "wasm32"))]
             CoopNetLink::DirectHost(host) => {
@@ -218,7 +250,7 @@ impl GameSession {
                             }
                         }
                         crate::net::HostInbound::ServerEvent(srv) => match srv {
-                            ServerNetMsg::RoomUpdate { room } => coop.room = room,
+                            ServerNetMsg::RoomUpdate { room } => roster_updates.push(room),
                             ServerNetMsg::BackToLobby { room } => exit_to_lobby = Some((room, true)),
                             ServerNetMsg::RoomClosed { .. } => {
                                 exit_to_lobby = Some((coop.room.clone(), false));
@@ -228,42 +260,109 @@ impl GameSession {
                     }
                 }
             }
-            CoopNetLink::WsClient { client, .. } => {
-                if let Ok(msgs) = client.poll() {
-                    for m in msgs {
-                        match m {
-                            ServerNetMsg::GameStateJson { json } if !is_host => {
-                                if let Ok(net) = serde_json::from_str::<SectorRaidNetState>(&json) {
-                                    let evs = coop.cart.game.apply_net_state(net, coop.local_slot);
-                                    self.audio_queue.extend(evs);
-                                }
-                            }
-                            ServerNetMsg::RelayPeerMsg { from_slot, inner } if is_host => {
-                                if let ClientNetMsg::PlayerInput {
-                                    input,
-                                    jump_pressed,
-                                    cycle_weapon,
-                                    ..
-                                } = inner
-                                {
-                                    let s = from_slot as usize;
-                                    if s > 0 && s < 4 {
-                                        coop.peer_inputs[s] = input;
-                                        coop.peer_jumps[s] |= jump_pressed;
-                                        coop.peer_cycles[s] |= cycle_weapon;
+            CoopNetLink::WsClient {
+                client,
+                is_relay_host,
+                room_code,
+                endpoint,
+            } => {
+                if coop.reconnecting {
+                    coop.reconnect_t -= dt;
+                    if coop.reconnect_t <= 0.0 {
+                        if coop.reconnect_attempts >= 4 {
+                            exit_to_lobby = Some((coop.room.clone(), false));
+                        } else {
+                            coop.reconnect_attempts += 1;
+                            coop.reconnect_t = 1.25;
+                            let target_ep = endpoint.clone();
+                            let code = if room_code.is_empty() {
+                                coop.room.code.clone()
+                            } else {
+                                room_code.clone()
+                            };
+                            if !*is_relay_host {
+                                if let Ok(mut nc) = PlatformWsClient::connect(
+                                    &target_ep,
+                                    self.seed.wrapping_add(coop.reconnect_attempts as u64),
+                                ) {
+                                    if nc
+                                        .send_client(&ClientNetMsg::JoinRoom {
+                                            code,
+                                            name: coop.profile_name.clone(),
+                                            avatar: coop.profile_avatar,
+                                        })
+                                        .is_ok()
+                                    {
+                                        *client = nc;
+                                        coop.reconnecting = false;
+                                        coop.reconnect_attempts = 0;
                                     }
                                 }
-                            }
-                            ServerNetMsg::RoomUpdate { room } => coop.room = room,
-                            ServerNetMsg::BackToLobby { room } => exit_to_lobby = Some((room, true)),
-                            ServerNetMsg::RoomClosed { .. } => {
+                            } else {
                                 exit_to_lobby = Some((coop.room.clone(), false));
                             }
-                            _ => {}
+                        }
+                    }
+                } else {
+                    match client.poll() {
+                        Ok(msgs) => {
+                            for m in msgs {
+                                match m {
+                                    ServerNetMsg::Welcome { your_slot, room } => {
+                                        coop.local_slot = your_slot;
+                                        coop.room = room;
+                                    }
+                                    ServerNetMsg::GameStateJson { json } if !is_host => {
+                                        if let Ok(net) = serde_json::from_str::<SectorRaidNetState>(&json) {
+                                            let evs = coop.cart.game.apply_net_state(net, coop.local_slot);
+                                            self.audio_queue.extend(evs);
+                                        }
+                                    }
+                                    ServerNetMsg::RelayPeerMsg { from_slot, inner } if is_host => {
+                                        if let ClientNetMsg::PlayerInput {
+                                            input,
+                                            jump_pressed,
+                                            cycle_weapon,
+                                            ..
+                                        } = inner
+                                        {
+                                            let s = from_slot as usize;
+                                            if s > 0 && s < 4 {
+                                                coop.peer_inputs[s] = input;
+                                                coop.peer_jumps[s] |= jump_pressed;
+                                                coop.peer_cycles[s] |= cycle_weapon;
+                                            }
+                                        }
+                                    }
+                                    ServerNetMsg::RoomUpdate { room } => roster_updates.push(room),
+                                    ServerNetMsg::BackToLobby { room } => exit_to_lobby = Some((room, true)),
+                                    ServerNetMsg::RoomClosed { .. } => {
+                                        exit_to_lobby = Some((coop.room.clone(), false));
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                        Err(_) => {
+                            lost_link = true;
                         }
                     }
                 }
             }
+        }
+
+        if lost_link && exit_to_lobby.is_none() {
+            if is_host {
+                exit_to_lobby = Some((coop.room.clone(), false));
+            } else {
+                coop.reconnecting = true;
+                coop.reconnect_t = 0.35;
+                coop.reconnect_attempts = 0;
+            }
+        }
+
+        for room in roster_updates {
+            coop.apply_roster_update(room);
         }
 
         if !is_host {
@@ -272,23 +371,25 @@ impl GameSession {
                 coop.cart.game.step_client_interpolation(STEP);
                 self.acc -= STEP;
             }
-            coop.input_keepalive += dt;
-            if self.input != coop.last_sent_input
-                || coop.local_jump_edge
-                || coop.local_cycle_edge
-                || coop.input_keepalive >= 0.05
-            {
-                coop.input_seq = coop.input_seq.wrapping_add(1);
-                let _ = coop.link.send_lobby_or_input(ClientNetMsg::PlayerInput {
-                    seq: coop.input_seq,
-                    input: self.input,
-                    jump_pressed: coop.local_jump_edge,
-                    cycle_weapon: coop.local_cycle_edge,
-                });
-                coop.last_sent_input = self.input;
-                coop.local_jump_edge = false;
-                coop.local_cycle_edge = false;
-                coop.input_keepalive = 0.0;
+            if !coop.reconnecting {
+                coop.input_keepalive += dt;
+                if self.input != coop.last_sent_input
+                    || coop.local_jump_edge
+                    || coop.local_cycle_edge
+                    || coop.input_keepalive >= 0.05
+                {
+                    coop.input_seq = coop.input_seq.wrapping_add(1);
+                    let _ = coop.link.send_lobby_or_input(ClientNetMsg::PlayerInput {
+                        seq: coop.input_seq,
+                        input: self.input,
+                        jump_pressed: coop.local_jump_edge,
+                        cycle_weapon: coop.local_cycle_edge,
+                    });
+                    coop.last_sent_input = self.input;
+                    coop.local_jump_edge = false;
+                    coop.local_cycle_edge = false;
+                    coop.input_keepalive = 0.0;
+                }
             }
         } else if coop.cart.is_playing() || !matches!(coop.cart.game.mode, Mode::Paused) {
             self.acc += dt;
@@ -358,6 +459,10 @@ impl GameSession {
                 )));
             } else {
                 self.open_coop_rooms();
+                if let Some(lobby) = self.room_lobby_mut() {
+                    lobby.status = "ROOM CONNECTION LOST — ENTER CODE TO REJOIN".into();
+                    lobby.is_error = true;
+                }
             }
         }
     }

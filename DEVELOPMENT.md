@@ -24,6 +24,7 @@ Funtime/
 │   └── Astro Viper/   (Source/, Assets/, Config/)   -> `astro_viper`
 ├── Engine/
 │   ├── Core/                                        -> `funtime_core` (boot, CD Deck, multiplayer lobby, catalog, showcase/)
+│   ├── networking/                                  -> `funtime_networking` (WebSocket RFC 6455, NAT/UPnP/STUN, Room Cards, Relay & Direct Host)
 │   ├── Common/                                      -> `funtime_common` (ArcadeGame, difficulty/, multiplayer/, perf, controls, synth)
 │   └── Utilities/                                   -> `funtime_utilities` (FrameBuffer, BloomBuffer, font, RNG, tools/gen_icons)
 ├── app/               (`pixel_raid_android` cdylib + `pixel-raid-app` bin) -> Desktop/Web/Android Macroquad host

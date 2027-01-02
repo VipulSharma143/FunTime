@@ -6,12 +6,18 @@ use funtime_common::{
 use super::{
     ActiveRoomState, CoopNetLink, MatchLaunchPayload, RoomLobbyOutcome, RoomLobbyUi,
     TextFieldFocus, ACT_AVATAR_NEXT, ACT_AVATAR_PREV, ACT_BACK, ACT_CARD_BASE, ACT_CHAR_BASE,
-    ACT_CREATE_ROOM, ACT_FOCUS_CODE, ACT_FOCUS_NAME, ACT_JOIN_CODE, ACT_KEY_BACK, ACT_KEY_DONE,
-    ACT_SCAN, ACT_START_MATCH, ACT_TOGGLE_KEYPAD, ACT_TOGGLE_READY, KEYPAD_CHARS,
+    ACT_CLEAR_RELAY, ACT_COPY_CARD, ACT_CREATE_ROOM, ACT_FOCUS_CODE, ACT_FOCUS_NAME,
+    ACT_FOCUS_RELAY, ACT_JOIN_CODE, ACT_KEY_BACK, ACT_KEY_DONE, ACT_PASTE_CODE, ACT_SCAN,
+    ACT_START_MATCH, ACT_TOGGLE_KEYPAD, ACT_TOGGLE_READY, KEYPAD_CHARS,
 };
-use crate::net::PlatformWsClient;
+use crate::net::{
+    format_room_card_share, parse_room_target, PlatformWsClient, RoomJoinTarget,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::net::{scan_rooms_async, scan_rooms_sync_for_code, DirectHostHandle, HostInbound};
+
+const MAX_CODE_INPUT_LEN: usize = 64;
+const MAX_RELAY_INPUT_LEN: usize = 96;
 
 impl RoomLobbyUi {
     pub fn push_char(&mut self, ch: char) {
@@ -31,8 +37,22 @@ impl RoomLobbyUi {
                 }
             }
             TextFieldFocus::RoomCode => {
-                if self.join_code.len() < 6 && ch.is_ascii_alphanumeric() {
-                    self.join_code.push(ch.to_ascii_uppercase());
+                if self.join_code.len() < MAX_CODE_INPUT_LEN && is_endpoint_char(ch) {
+                    let pushed = if ch.is_ascii_alphabetic()
+                        && !self.join_code.contains("://")
+                        && !self.join_code.contains('.')
+                        && !self.join_code.contains('@')
+                    {
+                        ch.to_ascii_uppercase()
+                    } else {
+                        ch
+                    };
+                    self.join_code.push(pushed);
+                }
+            }
+            TextFieldFocus::RelayUrl => {
+                if self.relay_input.len() < MAX_RELAY_INPUT_LEN && is_endpoint_char(ch) {
+                    self.relay_input.push(ch);
                 }
             }
         }
@@ -50,13 +70,59 @@ impl RoomLobbyUi {
             TextFieldFocus::RoomCode => {
                 self.join_code.pop();
             }
+            TextFieldFocus::RelayUrl => {
+                self.relay_input.pop();
+            }
         }
+    }
+
+    pub fn apply_pasted_text(&mut self, raw: &str) {
+        let clean: String = raw
+            .trim()
+            .chars()
+            .filter(|&c| !c.is_control() && (self.focus == Some(TextFieldFocus::Name) || is_endpoint_char(c)))
+            .collect();
+        if clean.is_empty() {
+            return;
+        }
+        match self.focus {
+            Some(TextFieldFocus::Name) => {
+                self.player_name = sanitize_player_name(&clean, 0);
+                self.sync_live_profile();
+            }
+            Some(TextFieldFocus::RelayUrl) => {
+                self.relay_input = clean.chars().take(MAX_RELAY_INPUT_LEN).collect();
+                self.apply_relay_input();
+            }
+            Some(TextFieldFocus::RoomCode) | None => {
+                self.join_code = clean.chars().take(MAX_CODE_INPUT_LEN).collect();
+                self.status = "PASTED ROOM CARD — CLICK JOIN ▶".into();
+                self.is_error = false;
+            }
+        }
+    }
+
+    pub fn take_clipboard_copy(&mut self) -> Option<String> {
+        self.pending_clipboard_copy.take()
+    }
+
+    pub fn take_clipboard_paste_request(&mut self) -> bool {
+        let v = self.pending_clipboard_paste;
+        self.pending_clipboard_paste = false;
+        v
+    }
+
+    pub fn take_relay_save(&mut self) -> Option<Option<String>> {
+        self.pending_relay_save.take()
     }
 
     fn sync_live_profile(&mut self) {
         let name = sanitize_player_name(&self.player_name, self.local_slot().unwrap_or(0));
         let av = self.avatar;
         if let Some(act) = &mut self.active {
+            if act.room.code == "..." {
+                return;
+            }
             let _ = act.link.send_lobby_or_input(ClientNetMsg::UpdateProfile {
                 name,
                 avatar: av,
@@ -68,25 +134,33 @@ impl RoomLobbyUi {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.scan_rx = Some(scan_rooms_async(self.relay_url.clone()));
-            self.status = "SEARCHING FOR OPEN ROOMS...".into();
+            self.status = "SEARCHING OPEN ROOMS (LAN + RELAY)...".into();
             self.is_error = false;
         }
         #[cfg(target_arch = "wasm32")]
         {
+            self.scan_client = None;
             if let Some(url) = &self.relay_url {
-                if let Ok(mut client) = PlatformWsClient::connect(url, self.seed) {
-                    let _ = client.send_client(&ClientNetMsg::ListRooms);
-                    self.status = "CREATE A ROOM OR ENTER YOUR FRIEND'S CODE".into();
-                    self.is_error = false;
+                match PlatformWsClient::connect(url, self.seed) {
+                    Ok(mut client) => {
+                        let _ = client.send_client(&ClientNetMsg::ListRooms);
+                        self.scan_client = Some(client);
+                        self.status = "CHECKING ONLINE RELAY ROOMS...".into();
+                        self.is_error = false;
+                    }
+                    Err(_) => {
+                        self.status = "COULD NOT REACH RELAY — CHECK RELAY URL".into();
+                        self.is_error = true;
+                    }
                 }
             } else {
-                self.status = "ENTER YOUR FRIEND'S CODE OR USE DESKTOP ON WI-FI".into();
+                self.status = "SET RELAY URL OR PASTE A FRIEND'S ROOM CARD".into();
                 self.is_error = false;
             }
         }
     }
 
-    /// Creates a co-op room automatically via online Relay (if configured & reachable) or seamless local/LAN hosting.
+    /// Creates a co-op room automatically via online Relay (if configured & reachable) or seamless Direct Internet (UPnP) + LAN host.
     pub fn create_room(&mut self) {
         let name = sanitize_player_name(&self.player_name, 0);
         self.player_name = name.clone();
@@ -104,7 +178,8 @@ impl RoomLobbyUi {
                         code: "...".into(),
                         game_id: "pixel-raid".into(),
                         host_name: name,
-                        endpoint: url,
+                        endpoint: url.clone(),
+                        public_endpoint: None,
                         max_players: 4,
                         in_game: false,
                         players: vec![funtime_common::RoomPlayerMeta {
@@ -124,27 +199,39 @@ impl RoomLobbyUi {
                             client,
                             is_relay_host: true,
                             room_code: String::new(),
+                            endpoint: url,
                         },
                         room: placeholder,
                         local_slot: 0,
+                        wait_welcome_t: 4.5,
                     });
                     return;
                 }
             }
         }
 
+        self.create_direct_host_room();
+    }
+
+    fn create_direct_host_room(&mut self) {
+        let name = sanitize_player_name(&self.player_name, 0);
+        self.player_name = name.clone();
         #[cfg(not(target_arch = "wasm32"))]
         {
             match DirectHostHandle::start("pixel-raid".into(), name, self.avatar, self.seed) {
                 Ok((handle, room)) => {
                     self.join_code = room.code.clone();
-                    self.status = format!("ROOM {} READY — SHARE THIS CODE TO PLAY", room.code);
+                    self.status = format!(
+                        "ROOM {} OPEN — CHECKING UPNP FOR ANYWHERE PLAY...",
+                        room.code
+                    );
                     self.is_error = false;
                     self.focus = None;
                     self.active = Some(ActiveRoomState {
                         link: CoopNetLink::DirectHost(handle),
                         room,
                         local_slot: 0,
+                        wait_welcome_t: 0.0,
                     });
                 }
                 Err(e) => {
@@ -156,52 +243,77 @@ impl RoomLobbyUi {
 
         #[cfg(target_arch = "wasm32")]
         {
-            self.status = "ONLINE SERVER NOT CONNECTED IN THIS WEB BUILD YET".into();
+            self.status = "ENTER A RELAY URL (WSS://) ABOVE TO HOST FROM BROWSER".into();
             self.is_error = true;
         }
     }
 
-    /// Joins automatically using ONLY the friend's Room Code across online Relay and local Wi-Fi/LAN.
+    /// Joins using a Room Code, portable Room Card (`K7M2@ip:port`), or direct URL.
     pub fn join_by_code(&mut self, code_raw: &str) {
-        let clean_code = sanitize_room_code(code_raw);
-        if clean_code.is_empty() {
-            self.status = "TYPE THE 4-LETTER ROOM CODE FIRST".into();
+        let is_wasm = cfg!(target_arch = "wasm32");
+        let Some(target) = parse_room_target(code_raw, is_wasm) else {
+            self.status = "ENTER A 4-LETTER CODE OR ROOM CARD (CODE@IP:PORT)".into();
             self.is_error = true;
             return;
-        }
+        };
 
-        if let Some(card) = self.discovered.iter().find(|r| r.code == clean_code).cloned() {
-            self.join_room(&card.endpoint, &clean_code);
-            return;
-        }
+        match target {
+            RoomJoinTarget::CodeAtEndpoint { code, endpoint } => {
+                self.join_room(&endpoint, &code);
+            }
+            RoomJoinTarget::DirectEndpoint { endpoint } => {
+                self.join_room(&endpoint, "");
+            }
+            RoomJoinTarget::CodeOnly { code } => {
+                if let Some(card) = self.discovered.iter().find(|r| r.code == code).cloned() {
+                    let ep = if card.endpoint.trim().is_empty() || card.endpoint == "RELAY" {
+                        card.best_share_endpoint().to_string()
+                    } else {
+                        card.endpoint.clone()
+                    };
+                    self.join_room(&ep, &code);
+                    return;
+                }
 
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(found) = scan_rooms_sync_for_code(&clean_code, self.relay_url.as_deref()) {
-            self.join_room(&found.endpoint, &clean_code);
-            return;
-        }
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(found) = scan_rooms_sync_for_code(&code, self.relay_url.as_deref()) {
+                    self.join_room(&found.endpoint, &code);
+                    return;
+                }
 
-        if let Some(url) = self.relay_url.clone() {
-            self.join_room(&url, &clean_code);
-            return;
-        }
+                if let Some(url) = self.relay_url.clone() {
+                    self.join_room(&url, &code);
+                    return;
+                }
 
-        self.join_code = clean_code.clone();
-        self.status = format!("ROOM '{}' NOT FOUND ON THIS WI-FI OR RELAY", clean_code);
-        self.is_error = true;
+                self.join_code = code.clone();
+                self.status = format!(
+                    "ROOM '{}' NOT FOUND ON WI-FI — USE CODE@IP:PORT OR SET RELAY",
+                    code
+                );
+                self.is_error = true;
+            }
+        }
     }
 
     pub fn join_room(&mut self, endpoint: &str, code_raw: &str) {
         let clean_code = sanitize_room_code(code_raw);
-        if endpoint.trim().is_empty() {
+        let ep_trim = endpoint.trim();
+        if ep_trim.is_empty() || ep_trim == "RELAY" {
+            if let Some(url) = self.relay_url.clone() {
+                self.join_room(&url, &clean_code);
+                return;
+            }
             self.join_by_code(&clean_code);
             return;
         }
 
         let name = sanitize_player_name(&self.player_name, 1);
         self.player_name = name.clone();
-        self.join_code = clean_code.clone();
-        let target_url = endpoint.trim().to_string();
+        if !clean_code.is_empty() {
+            self.join_code = clean_code.clone();
+        }
+        let target_url = ep_trim.to_string();
 
         self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(7);
         match PlatformWsClient::connect(&target_url, self.seed) {
@@ -217,10 +329,15 @@ impl RoomLobbyUi {
                     return;
                 }
                 let placeholder = RoomCardInfo {
-                    code: if clean_code.is_empty() { "WAIT".into() } else { clean_code },
+                    code: if clean_code.is_empty() {
+                        "...".into()
+                    } else {
+                        clean_code.clone()
+                    },
                     game_id: "pixel-raid".into(),
                     host_name: "...".into(),
-                    endpoint: target_url,
+                    endpoint: target_url.clone(),
+                    public_endpoint: None,
                     max_players: 4,
                     in_game: false,
                     players: vec![],
@@ -232,14 +349,16 @@ impl RoomLobbyUi {
                     link: CoopNetLink::WsClient {
                         client,
                         is_relay_host: false,
-                        room_code: String::new(),
+                        room_code: clean_code,
+                        endpoint: target_url,
                     },
                     room: placeholder,
                     local_slot: 1,
+                    wait_welcome_t: 5.5,
                 });
             }
-            Err(_) => {
-                self.status = "COULD NOT CONNECT TO THAT ROOM".into();
+            Err(err) => {
+                self.status = format!("CONNECT FAILED: {}", err);
                 self.is_error = true;
             }
         }
@@ -254,23 +373,48 @@ impl RoomLobbyUi {
         self.trigger_scan();
     }
 
+    pub fn copy_active_room_card(&mut self) {
+        let Some(act) = &self.active else {
+            return;
+        };
+        if act.room.code == "..." {
+            self.status = "WAIT FOR ROOM CODE FIRST...".into();
+            self.is_error = false;
+            return;
+        }
+        let card = format_room_card_share(&act.room, self.relay_url.as_deref());
+        self.pending_clipboard_copy = Some(card.clone());
+        self.status = format!("COPIED ROOM CARD: {card}");
+        self.is_error = false;
+    }
+
     pub fn toggle_ready(&mut self) {
         let Some(act) = &mut self.active else {
             return;
         };
+        if act.room.code == "..." {
+            self.status = "CONNECTING TO ROOM...".into();
+            return;
+        }
         let cur_ready = act
             .room
             .players
             .iter()
             .find(|p| p.slot == act.local_slot)
             .is_some_and(|p| p.ready);
-        let _ = act.link.send_lobby_or_input(ClientNetMsg::SetReady { ready: !cur_ready });
+        let _ = act
+            .link
+            .send_lobby_or_input(ClientNetMsg::SetReady { ready: !cur_ready });
     }
 
     pub fn try_start_match(&mut self) {
         let Some(act) = &mut self.active else {
             return;
         };
+        if act.room.code == "..." {
+            self.status = "WAITING FOR SERVER...".into();
+            return;
+        }
         if act.local_slot != 0 {
             self.status = "ONLY HOST CAN START MATCH".into();
             self.is_error = true;
@@ -292,18 +436,72 @@ impl RoomLobbyUi {
             if let Ok(list) = rx.try_recv() {
                 self.discovered = list;
                 if self.discovered.is_empty() && !self.in_room() && !self.is_error {
-                    self.status = "CLICK CREATE ROOM OR ENTER A FRIEND'S ROOM CODE".into();
+                    self.status = "CREATE ROOM OR ENTER A FRIEND'S ROOM CODE / CARD".into();
                 } else if !self.discovered.is_empty() && !self.in_room() {
-                    self.status = format!("FOUND {} OPEN ROOM(S) — CLICK ONE OR USE CODE", self.discovered.len());
+                    self.status = format!(
+                        "FOUND {} ROOM(S) — CLICK ANY CARD TO JOIN!",
+                        self.discovered.len()
+                    );
                 }
                 self.scan_rx = None;
             }
         }
 
+        #[cfg(target_arch = "wasm32")]
+        if let Some(ref mut sc) = self.scan_client {
+            match sc.poll() {
+                Ok(msgs) => {
+                    for m in msgs {
+                        if let ServerNetMsg::RoomList { mut rooms } = m {
+                            let ep = self.relay_url.clone().unwrap_or_default();
+                            for r in &mut rooms {
+                                if r.endpoint.is_empty() || r.endpoint == "RELAY" {
+                                    r.endpoint = ep.clone();
+                                }
+                            }
+                            self.discovered = rooms;
+                            if !self.in_room() {
+                                self.status = if self.discovered.is_empty() {
+                                    "NO OPEN ROOMS YET — CREATE ROOM OR ENTER CODE".into()
+                                } else {
+                                    format!("FOUND {} ONLINE ROOM(S)!", self.discovered.len())
+                                };
+                                self.is_error = false;
+                            }
+                            self.scan_client = None;
+                            break;
+                        }
+                    }
+                }
+                Err(_) => {
+                    self.scan_client = None;
+                }
+            }
+        }
+
         let mut launched: Option<(RoomCardInfo, u32)> = None;
         let mut disconnect_reason: Option<String> = None;
+        let mut fallback_direct_host = false;
 
         if let Some(act) = &mut self.active {
+            if act.wait_welcome_t > 0.0 {
+                act.wait_welcome_t -= dt;
+                if act.wait_welcome_t <= 0.0 {
+                    let is_host_pending = matches!(
+                        act.link,
+                        CoopNetLink::WsClient {
+                            is_relay_host: true,
+                            ..
+                        }
+                    );
+                    if is_host_pending && !cfg!(target_arch = "wasm32") {
+                        fallback_direct_host = true;
+                    } else {
+                        disconnect_reason = Some("SERVER TIMEOUT — CHECK RELAY / ROOM CARD".into());
+                    }
+                }
+            }
+
             let mut events: Vec<ServerNetMsg> = Vec::new();
             match &mut act.link {
                 #[cfg(not(target_arch = "wasm32"))]
@@ -316,24 +514,50 @@ impl RoomLobbyUi {
                 }
                 CoopNetLink::WsClient { client, .. } => match client.poll() {
                     Ok(msgs) => events.extend(msgs),
-                    Err(e) => disconnect_reason = Some(e),
+                    Err(e) => {
+                        let is_host_pending = act.wait_welcome_t > 0.0
+                            && matches!(
+                                act.link,
+                                CoopNetLink::WsClient {
+                                    is_relay_host: true,
+                                    ..
+                                }
+                            );
+                        if is_host_pending && !cfg!(target_arch = "wasm32") {
+                            fallback_direct_host = true;
+                        } else {
+                            disconnect_reason = Some(e);
+                        }
+                    }
                 },
             }
 
             for ev in events {
                 match ev {
                     ServerNetMsg::Welcome { your_slot, room } => {
+                        act.wait_welcome_t = 0.0;
                         act.local_slot = your_slot;
                         act.room = room.clone();
                         act.link.set_room_code(&room.code);
                         self.join_code = room.code.clone();
-                        self.status = format!("ROOM {} — WAIT FOR PLAYERS & CLICK READY", room.code);
+                        self.status = format!(
+                            "ROOM {} — SHARE CODE/CARD & CLICK READY",
+                            room.code
+                        );
                         self.is_error = false;
                     }
                     ServerNetMsg::RoomUpdate { room } => {
+                        let had_pub = act.room.public_endpoint.is_some();
+                        let now_pub = room.public_endpoint.is_some();
                         act.room = room;
+                        if !had_pub && now_pub {
+                            let share = format_room_card_share(&act.room, self.relay_url.as_deref());
+                            self.status = format!("INTERNET READY (UPNP) — CARD: {share}");
+                            self.is_error = false;
+                        }
                     }
                     ServerNetMsg::MatchStarted { room, seed } => {
+                        act.wait_welcome_t = 0.0;
                         act.room = room.clone();
                         launched = Some((room, seed));
                         break;
@@ -355,6 +579,12 @@ impl RoomLobbyUi {
                     _ => {}
                 }
             }
+        }
+
+        if fallback_direct_host {
+            self.active = None;
+            self.create_direct_host_room();
+            return RoomLobbyOutcome::None;
         }
 
         if let Some((room, seed)) = launched {
@@ -398,6 +628,12 @@ impl RoomLobbyUi {
             }
             ACT_FOCUS_NAME => self.focus = Some(TextFieldFocus::Name),
             ACT_FOCUS_CODE => self.focus = Some(TextFieldFocus::RoomCode),
+            ACT_FOCUS_RELAY => self.focus = Some(TextFieldFocus::RelayUrl),
+            ACT_CLEAR_RELAY => {
+                self.relay_input.clear();
+                self.apply_relay_input();
+                self.focus = None;
+            }
             ACT_CREATE_ROOM => self.create_room(),
             ACT_JOIN_CODE => {
                 let code = self.join_code.clone();
@@ -406,13 +642,22 @@ impl RoomLobbyUi {
             ACT_SCAN => self.trigger_scan(),
             ACT_TOGGLE_READY => self.toggle_ready(),
             ACT_START_MATCH => self.try_start_match(),
+            ACT_COPY_CARD => self.copy_active_room_card(),
+            ACT_PASTE_CODE => {
+                self.pending_clipboard_paste = true;
+            }
             ACT_TOGGLE_KEYPAD => self.show_keypad = !self.show_keypad,
             ACT_KEY_BACK => self.backspace(),
-            ACT_KEY_DONE => self.focus = None,
+            ACT_KEY_DONE => self.blur_focus(),
             a if (ACT_CARD_BASE..ACT_CARD_BASE + 4).contains(&a) => {
                 let idx = (a - ACT_CARD_BASE) as usize;
                 if let Some(card) = self.discovered.get(idx).cloned() {
-                    self.join_room(&card.endpoint, &card.code);
+                    let ep = if card.endpoint.trim().is_empty() || card.endpoint == "RELAY" {
+                        card.best_share_endpoint().to_string()
+                    } else {
+                        card.endpoint.clone()
+                    };
+                    self.join_room(&ep, &card.code);
                 }
             }
             a if (ACT_CHAR_BASE..ACT_CHAR_BASE + KEYPAD_CHARS.len() as u8).contains(&a) => {
@@ -428,4 +673,10 @@ impl RoomLobbyUi {
         }
         RoomLobbyOutcome::None
     }
+}
+
+#[inline]
+fn is_endpoint_char(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+        || matches!(c, '.' | ':' | '/' | '@' | '-' | '_' | '?' | '=' | '&')
 }
