@@ -11,7 +11,10 @@ use funtime_common::{
     DEFAULT_RELAY_PORT, MAX_ROOM_PLAYERS,
 };
 
-use super::nat::{detect_local_ipv4, lan_broadcast_addrs, probe_and_map_nat_async, UpnpLease};
+use super::nat::{
+    detect_all_local_ipv4s, detect_local_ipv4, lan_broadcast_addrs_all, probe_and_map_nat_async,
+    UpnpLease,
+};
 use super::room_core::RoomLobbyCore;
 use super::ws_rfc6455::{PendingHandshake, PendingHandshakeStep, WsConn};
 
@@ -164,7 +167,7 @@ fn run_direct_host_loop(
     if let Some(ref s) = udp_beacon {
         let _ = s.set_broadcast(true);
     }
-    let broadcast_addrs = lan_broadcast_addrs(local_ip);
+    let broadcast_addrs = lan_broadcast_addrs_all(&detect_all_local_ipv4s());
 
     let mut nat_rx = Some(probe_and_map_nat_async(local_ip, port));
     let mut upnp_lease: Option<UpnpLease> = None;
@@ -423,8 +426,8 @@ fn run_direct_host_loop(
             let _ = in_tx.send(HostInbound::ServerEvent(upd));
         }
 
-        // Broadcast ephemeral LAN Room Card beacon while room has open slots
-        if !core.info.is_full() && last_beacon.elapsed() >= Duration::from_secs(1) {
+        // Broadcast ephemeral LAN Room Card beacon 4x/sec while room has open slots
+        if !core.info.is_full() && last_beacon.elapsed() >= Duration::from_millis(250) {
             last_beacon = Instant::now();
             if let Some(ref sock) = udp_beacon {
                 let pkt = LanBeaconPacket {

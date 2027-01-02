@@ -20,6 +20,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.net.wifi.WifiManager;
 
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -135,6 +136,10 @@ class QuadSurface
             QuadNative.surfaceOnKeyUp(keyCode);
         }
         if (event.getAction() == KeyEvent.ACTION_UP || event.getAction() == KeyEvent.ACTION_MULTIPLE) {
+            if (keyCode == KeyEvent.KEYCODE_DEL) {
+                QuadNative.surfaceOnCharacter('\b');
+                return true;
+            }
             int character = event.getUnicodeChar();
             if (character == 0) {
                 String characters = event.getCharacters();
@@ -170,24 +175,43 @@ class ResizingLayout extends LinearLayout implements View.OnApplyWindowInsetsLis
 
     @Override
     public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
-        if (Build.VERSION.SDK_INT >= 30) {
-            Insets imeInsets = insets.getInsets(WindowInsets.Type.ime());
-            Insets sysInsets = insets.getInsets(WindowInsets.Type.systemBars());
-            int bottomPadding = sysInsets.bottom;
-            if (imeInsets.bottom > 0) {
-                bottomPadding = imeInsets.bottom;
-            }
-            v.setPadding(sysInsets.left, sysInsets.top, sysInsets.right, bottomPadding);
-        }
+        // Keep SurfaceView full-size at all times so soft IME or system overlays never shrink the 16:9 game viewport.
+        v.setPadding(0, 0, 0, 0);
         return insets;
     }
 }
 
 public class MainActivity extends Activity {
     private QuadSurface view;
+    private WifiManager.MulticastLock multicastLock;
 
     static {
         System.loadLibrary("pixel_raid_android");
+    }
+
+    private void acquireMulticastLock() {
+        try {
+            if (multicastLock == null) {
+                WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wifi != null) {
+                    multicastLock = wifi.createMulticastLock("funtime-lan");
+                    multicastLock.setReferenceCounted(false);
+                }
+            }
+            if (multicastLock != null && !multicastLock.isHeld()) {
+                multicastLock.acquire();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void releaseMulticastLock() {
+        try {
+            if (multicastLock != null && multicastLock.isHeld()) {
+                multicastLock.release();
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
@@ -207,12 +231,14 @@ public class MainActivity extends Activity {
         }
 
         QuadNative.activityOnCreate(this);
+        acquireMulticastLock();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         setFullScreen(true);
+        acquireMulticastLock();
         QuadNative.activityOnResume();
     }
 
@@ -224,12 +250,14 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        releaseMulticastLock();
         super.onDestroy();
         QuadNative.activityOnDestroy();
     }
 
     @Override
     protected void onPause() {
+        releaseMulticastLock();
         super.onPause();
         QuadNative.activityOnPause();
     }

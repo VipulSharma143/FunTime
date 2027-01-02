@@ -45,33 +45,55 @@ pub struct NatProbeResult {
 
 /// Detects the preferred local LAN IPv4 address (skipping loopback/link-local when possible).
 pub fn detect_local_ipv4() -> Option<Ipv4Addr> {
-    let mut fallback: Option<Ipv4Addr> = None;
-    for target in ["192.0.2.1:80", "8.8.8.8:80", "10.255.255.255:80", "192.168.1.1:80"] {
+    detect_all_local_ipv4s().into_iter().next()
+}
+
+/// Detects active local IPv4 addresses across Wi-Fi, hotspot, Ethernet, and default routes.
+pub fn detect_all_local_ipv4s() -> Vec<Ipv4Addr> {
+    let mut found: Vec<Ipv4Addr> = Vec::new();
+    for target in [
+        "192.0.2.1:80",
+        "8.8.8.8:80",
+        "192.168.1.1:80",
+        "192.168.0.1:80",
+        "192.168.43.1:80",  // Android hotspot
+        "192.168.137.1:80", // Windows Mobile Hotspot
+        "172.20.10.1:80",   // iOS hotspot
+        "10.0.0.1:80",
+    ] {
         if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
             if sock.connect(target).is_ok() {
                 if let Ok(addr) = sock.local_addr() {
                     if let IpAddr::V4(v4) = addr.ip() {
-                        if !v4.is_loopback() && !v4.is_unspecified() && !v4.is_link_local() {
-                            if v4.is_private() {
-                                return Some(v4);
-                            }
-                            fallback.get_or_insert(v4);
+                        if !v4.is_loopback()
+                            && !v4.is_unspecified()
+                            && !v4.is_link_local()
+                            && !found.contains(&v4)
+                        {
+                            found.push(v4);
                         }
                     }
                 }
             }
         }
     }
-    fallback
+    found.sort_by_key(|ip| if ip.is_private() { 0 } else { 1 });
+    found
 }
 
 /// Returns UDP broadcast targets covering global broadcast, local `/24` directed broadcast, and loopback.
 pub fn lan_broadcast_addrs(local_ip: Option<Ipv4Addr>) -> Vec<SocketAddr> {
+    let slice: Vec<Ipv4Addr> = local_ip.into_iter().collect();
+    lan_broadcast_addrs_all(&slice)
+}
+
+/// Returns UDP broadcast targets for all local IPv4 interfaces plus `255.255.255.255` and `127.0.0.1`.
+pub fn lan_broadcast_addrs_all(local_ips: &[Ipv4Addr]) -> Vec<SocketAddr> {
     let mut out = vec![
         SocketAddr::from(([255, 255, 255, 255], LAN_DISCOVERY_PORT)),
         SocketAddr::from(([127, 0, 0, 1], LAN_DISCOVERY_PORT)),
     ];
-    if let Some(ip) = local_ip {
+    for ip in local_ips {
         let o = ip.octets();
         let directed = SocketAddr::from(([o[0], o[1], o[2], 255], LAN_DISCOVERY_PORT));
         if !out.contains(&directed) {

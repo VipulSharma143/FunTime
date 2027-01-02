@@ -758,6 +758,10 @@ impl GameSession {
             }
             SessionMode::CdPlayer(cd) => launch_idx = cd.step(dt),
             SessionMode::RoomLobby(lobby) => {
+                if self.show_touch && !lobby.touch_auto_shown {
+                    lobby.show_keypad = true;
+                    lobby.touch_auto_shown = true;
+                }
                 if let Some(new_relay) = lobby.take_relay_save() {
                     relay_save = Some(new_relay);
                 }

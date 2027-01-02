@@ -21,10 +21,10 @@
 
 2. Manual bump helper (if you don't want to write the heading yourself):
    ```powershell
-   .\Funtime\scripts\sync-version.ps1 0.1.1 -Notes "Summary of player-facing changes."
+   .\Funtime\scripts\sync-version.ps1 0.1.2 -Notes "Summary of player-facing changes."
    ```
    ```bash
-   bash Funtime/scripts/sync-version.sh 0.1.1 "Summary of player-facing changes."
+   bash Funtime/scripts/sync-version.sh 0.1.2 "Summary of player-facing changes."
    ```
 3. When `CHANGELOG.md` changes, `sync-changelog` automatically updates and verifies:
    - `Funtime/Cargo.toml` (`[workspace.package].version`)

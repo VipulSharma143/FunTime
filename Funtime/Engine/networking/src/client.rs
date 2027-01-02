@@ -4,13 +4,16 @@ use funtime_common::{ClientNetMsg, ServerNetMsg};
 mod platform {
     use super::*;
     use std::io::Read;
-    use std::net::{TcpStream, UdpSocket};
+    use std::net::{Ipv4Addr, TcpStream, UdpSocket};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{self, Receiver};
+    use std::sync::Arc;
     use std::thread;
     use std::time::{Duration, Instant};
 
     use funtime_common::{LanBeaconPacket, RoomCardInfo, DEFAULT_RELAY_PORT, LAN_DISCOVERY_PORT};
 
+    use super::super::nat::detect_all_local_ipv4s;
     use super::super::ws_rfc6455::{connect_ws_client, WsConn};
 
     pub struct NativeWsClient {
@@ -50,69 +53,163 @@ mod platform {
         }
     }
 
+    pub fn find_room_by_code_async(code: String, relay_url: Option<String>) -> Receiver<Option<RoomCardInfo>> {
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let found = scan_rooms_sync_for_code(&code, relay_url.as_deref());
+            let _ = tx.send(found);
+        });
+        rx
+    }
+
     pub fn scan_rooms_sync_for_code(code: &str, relay_url: Option<&str>) -> Option<RoomCardInfo> {
         let target_code = funtime_common::sanitize_room_code(code);
         if target_code.is_empty() {
             return None;
         }
 
-        // 1. Instant loopback probe (0-10ms on same device)
-        for port in DEFAULT_RELAY_PORT..=(DEFAULT_RELAY_PORT + 10) {
-            let ep = format!("ws://127.0.0.1:{port}");
-            if let Some(rooms) = probe_http_rooms("127.0.0.1", port) {
-                for mut r in rooms {
-                    if r.code == target_code {
-                        r.endpoint = ep;
-                        return Some(r);
-                    }
-                }
-            }
-        }
+        // Parallel discovery across: localhost 7788..=7798, LAN UDP beacon, /24 LAN TCP sweep, and Relay
+        let (hit_tx, hit_rx) = mpsc::channel::<Option<RoomCardInfo>>();
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut workers = 0usize;
 
-        // 2. Quick LAN UDP beacon listen (~240ms max, returns early when target code matches)
-        if let Ok(sock) = UdpSocket::bind(("0.0.0.0", LAN_DISCOVERY_PORT)) {
-            let _ = sock.set_read_timeout(Some(Duration::from_millis(120)));
-            let mut buf = [0u8; 2048];
-            let start = Instant::now();
-            while start.elapsed() < Duration::from_millis(240) {
-                match sock.recv(&mut buf) {
-                    Ok(n) => {
-                        if let Ok(pkt) = serde_json::from_slice::<LanBeaconPacket>(&buf[..n]) {
-                            if pkt.magic == LanBeaconPacket::MAGIC && pkt.room.code == target_code {
-                                return Some(pkt.room);
+        // 1. Parallel loopback HTTP probe (finishes in ~65ms even when all 11 ports are closed)
+        workers += 1;
+        {
+            let tx = hit_tx.clone();
+            let code_c = target_code.clone();
+            let stop_c = stop.clone();
+            thread::spawn(move || {
+                let (ltx, lrx) = mpsc::channel();
+                for port in DEFAULT_RELAY_PORT..=(DEFAULT_RELAY_PORT + 10) {
+                    let ltx_p = ltx.clone();
+                    let code_p = code_c.clone();
+                    let stop_p = stop_c.clone();
+                    thread::spawn(move || {
+                        if stop_p.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        let ep = format!("ws://127.0.0.1:{port}");
+                        if let Some(rooms) = probe_http_rooms("127.0.0.1", port) {
+                            for mut r in rooms {
+                                if r.code == code_p {
+                                    r.endpoint = ep;
+                                    stop_p.store(true, Ordering::Relaxed);
+                                    let _ = ltx_p.send(Some(r));
+                                    return;
+                                }
                             }
                         }
-                    }
-                    Err(_) => break,
+                        let _ = ltx_p.send(None);
+                    });
                 }
-            }
+                drop(ltx);
+                for _ in 0..11 {
+                    if stop_c.load(Ordering::Relaxed) {
+                        if let Ok(Some(room)) = lrx.try_recv() {
+                            let _ = tx.send(Some(room));
+                            return;
+                        }
+                        break;
+                    }
+                    if let Ok(Some(room)) = lrx.recv_timeout(Duration::from_millis(120)) {
+                        let _ = tx.send(Some(room));
+                        return;
+                    }
+                }
+                let _ = tx.send(None);
+            });
         }
 
-        // 3. Configured online relay lookup (up to 1.8s for internet / cold wakes)
-        if let Some(url) = relay_url {
-            let trimmed = url.trim();
-            if !trimmed.is_empty() {
-                if let Ok(mut client) = NativeWsClient::connect(trimmed, 0x7E4A) {
+        // 2a. LAN UDP beacon listener (480ms window catches 250ms beacons reliably)
+        workers += 1;
+        {
+            let tx = hit_tx.clone();
+            let code_c = target_code.clone();
+            let stop_c = stop.clone();
+            thread::spawn(move || {
+                if let Ok(sock) = UdpSocket::bind(("0.0.0.0", LAN_DISCOVERY_PORT)) {
+                    let _ = sock.set_read_timeout(Some(Duration::from_millis(120)));
+                    let mut buf = [0u8; 2048];
+                    let start = Instant::now();
+                    while start.elapsed() < Duration::from_millis(520) && !stop_c.load(Ordering::Relaxed) {
+                        match sock.recv(&mut buf) {
+                            Ok(n) => {
+                                if let Ok(pkt) = serde_json::from_slice::<LanBeaconPacket>(&buf[..n]) {
+                                    if pkt.magic == LanBeaconPacket::MAGIC && pkt.room.code == code_c {
+                                        stop_c.store(true, Ordering::Relaxed);
+                                        let _ = tx.send(Some(pkt.room));
+                                        return;
+                                    }
+                                }
+                            }
+                            Err(e)
+                                if matches!(
+                                    e.kind(),
+                                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                                ) => {}
+                            Err(_) => break,
+                        }
+                    }
+                }
+                let _ = tx.send(None);
+            });
+        }
+
+        // 2b. Fast LAN /24 TCP `/room.json` sweep (works even when router/hotspot blocks UDP broadcasts!)
+        workers += 1;
+        {
+            let tx = hit_tx.clone();
+            let code_c = target_code.clone();
+            let stop_c = stop.clone();
+            thread::spawn(move || {
+                let res = scan_lan_subnets_for_code(Some(&code_c), &stop_c).into_iter().next();
+                if res.is_some() {
+                    stop_c.store(true, Ordering::Relaxed);
+                }
+                let _ = tx.send(res);
+            });
+        }
+
+        // 2c. Configured online relay lookup (if any)
+        if let Some(url) = relay_url.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string) {
+            workers += 1;
+            let tx = hit_tx.clone();
+            let code_c = target_code.clone();
+            let stop_c = stop.clone();
+            thread::spawn(move || {
+                if let Ok(mut client) = NativeWsClient::connect(&url, 0x7E4A) {
                     let _ = client.send_client(&ClientNetMsg::ListRooms);
                     let start = Instant::now();
-                    while start.elapsed() < Duration::from_millis(1800) {
+                    while start.elapsed() < Duration::from_millis(1800) && !stop_c.load(Ordering::Relaxed) {
                         if let Ok(msgs) = client.poll() {
                             for m in msgs {
                                 if let ServerNetMsg::RoomList { rooms } = m {
-                                    if let Some(mut r) = rooms.into_iter().find(|r| r.code == target_code) {
-                                        r.endpoint = trimmed.to_string();
-                                        return Some(r);
+                                    if let Some(mut r) = rooms.into_iter().find(|r| r.code == code_c) {
+                                        r.endpoint = url;
+                                        stop_c.store(true, Ordering::Relaxed);
+                                        let _ = tx.send(Some(r));
+                                        return;
                                     }
-                                    return None;
+                                    let _ = tx.send(None);
+                                    return;
                                 }
                             }
                         }
                         thread::sleep(Duration::from_millis(15));
                     }
                 }
-            }
+                let _ = tx.send(None);
+            });
         }
 
+        drop(hit_tx);
+        for _ in 0..workers {
+            if let Ok(Some(room)) = hit_rx.recv_timeout(Duration::from_millis(2400)) {
+                stop.store(true, Ordering::Relaxed);
+                return Some(room);
+            }
+        }
         None
     }
 
@@ -120,32 +217,45 @@ mod platform {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let (part_tx, part_rx) = mpsc::channel::<Vec<RoomCardInfo>>();
-            let mut expected = 2usize;
+            let mut expected = 3usize;
 
-            // Worker A: Localhost HTTP `/room.json` + LAN UDP beacon (`7789`)
+            // Worker A: Localhost HTTP `/room.json` (parallel across ports 7788..=7798)
             let ptx_a = part_tx.clone();
             thread::spawn(move || {
-                let mut local = Vec::new();
+                let (ltx, lrx) = mpsc::channel();
                 for port in DEFAULT_RELAY_PORT..=(DEFAULT_RELAY_PORT + 10) {
-                    let ep = format!("ws://127.0.0.1:{port}");
-                    if let Some(rooms) = probe_http_rooms("127.0.0.1", port) {
-                        for mut r in rooms {
-                            r.endpoint = ep.clone();
-                            local.push(r);
+                    let ltx_p = ltx.clone();
+                    thread::spawn(move || {
+                        let ep = format!("ws://127.0.0.1:{port}");
+                        let mut found = Vec::new();
+                        if let Some(rooms) = probe_http_rooms("127.0.0.1", port) {
+                            for mut r in rooms {
+                                r.endpoint = ep.clone();
+                                found.push(r);
+                            }
                         }
+                        let _ = ltx_p.send(found);
+                    });
+                }
+                drop(ltx);
+                let mut local = Vec::new();
+                for _ in 0..11 {
+                    if let Ok(mut batch) = lrx.recv_timeout(Duration::from_millis(120)) {
+                        local.append(&mut batch);
                     }
                 }
                 let _ = ptx_a.send(local);
             });
 
+            // Worker B: LAN UDP beacon listen (`7789`, 520ms window catches 250ms beacons)
             let ptx_b = part_tx.clone();
             thread::spawn(move || {
                 let mut lan = Vec::new();
                 if let Ok(sock) = UdpSocket::bind(("0.0.0.0", LAN_DISCOVERY_PORT)) {
-                    let _ = sock.set_read_timeout(Some(Duration::from_millis(180)));
+                    let _ = sock.set_read_timeout(Some(Duration::from_millis(120)));
                     let mut buf = [0u8; 2048];
                     let start = Instant::now();
-                    while start.elapsed() < Duration::from_millis(280) {
+                    while start.elapsed() < Duration::from_millis(520) {
                         match sock.recv(&mut buf) {
                             Ok(n) => {
                                 if let Ok(pkt) = serde_json::from_slice::<LanBeaconPacket>(&buf[..n]) {
@@ -154,6 +264,11 @@ mod platform {
                                     }
                                 }
                             }
+                            Err(e)
+                                if matches!(
+                                    e.kind(),
+                                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                                ) => {}
                             Err(_) => break,
                         }
                     }
@@ -161,10 +276,18 @@ mod platform {
                 let _ = ptx_b.send(lan);
             });
 
-            // Worker C: Online Relay `ListRooms` (up to 2.2s for real internet RTT)
+            // Worker C: Fast LAN /24 TCP `/room.json` sweep (catches Wi-Fi/hotspot rooms even if UDP blocked)
+            let ptx_c = part_tx.clone();
+            thread::spawn(move || {
+                let stop = Arc::new(AtomicBool::new(false));
+                let tcp_lan = scan_lan_subnets_for_code(None, &stop);
+                let _ = ptx_c.send(tcp_lan);
+            });
+
+            // Worker D: Online Relay `ListRooms` (up to 2.2s for real internet RTT)
             if let Some(url) = relay_url.filter(|u| !u.trim().is_empty()) {
                 expected += 1;
-                let ptx_c = part_tx.clone();
+                let ptx_d = part_tx.clone();
                 thread::spawn(move || {
                     let trimmed = url.trim().to_string();
                     let mut online = Vec::new();
@@ -181,7 +304,7 @@ mod platform {
                                             }
                                             online.push(r);
                                         }
-                                        let _ = ptx_c.send(online);
+                                        let _ = ptx_d.send(online);
                                         return;
                                     }
                                 }
@@ -189,7 +312,7 @@ mod platform {
                             thread::sleep(Duration::from_millis(15));
                         }
                     }
-                    let _ = ptx_c.send(online);
+                    let _ = ptx_d.send(online);
                 });
             }
 
@@ -197,7 +320,7 @@ mod platform {
             let mut found: Vec<RoomCardInfo> = Vec::new();
             let mut seen_codes: Vec<String> = Vec::new();
             for _ in 0..expected {
-                if let Ok(batch) = part_rx.recv_timeout(Duration::from_millis(3800)) {
+                if let Ok(batch) = part_rx.recv_timeout(Duration::from_millis(3200)) {
                     for r in batch {
                         if !seen_codes.contains(&r.code) {
                             seen_codes.push(r.code.clone());
@@ -209,6 +332,79 @@ mod platform {
             let _ = tx.send(found);
         });
         rx
+    }
+
+    fn scan_lan_subnets_for_code(target_code: Option<&str>, stop: &Arc<AtomicBool>) -> Vec<RoomCardInfo> {
+        let local_ips: Vec<Ipv4Addr> = detect_all_local_ipv4s()
+            .into_iter()
+            .filter(|ip| ip.is_private())
+            .take(2)
+            .collect();
+        if local_ips.is_empty() {
+            return Vec::new();
+        }
+        let mut hosts: Vec<Ipv4Addr> = Vec::new();
+        for self_ip in local_ips {
+            let o = self_ip.octets();
+            for last in 1..=254u8 {
+                if last == o[3] {
+                    continue;
+                }
+                let cand = Ipv4Addr::new(o[0], o[1], o[2], last);
+                if !hosts.contains(&cand) {
+                    hosts.push(cand);
+                }
+            }
+        }
+        let chunk_count = 32usize.min(hosts.len().max(1));
+        let chunk_size = hosts.len().div_ceil(chunk_count);
+        let (tx, rx) = mpsc::channel();
+
+        for chunk in hosts.chunks(chunk_size) {
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            let ips = chunk.to_vec();
+            let tx_c = tx.clone();
+            let code_opt = target_code.map(str::to_string);
+            let global_stop = Arc::clone(stop);
+            thread::spawn(move || {
+                let mut found = Vec::new();
+                for ip in ips {
+                    if global_stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let ip_s = ip.to_string();
+                    if let Some(rooms) = probe_http_rooms(&ip_s, DEFAULT_RELAY_PORT) {
+                        let ep = format!("ws://{ip_s}:{DEFAULT_RELAY_PORT}");
+                        for mut r in rooms {
+                            r.endpoint = ep.clone();
+                            let matches = code_opt.as_deref().is_none_or(|c| r.code == c);
+                            if matches {
+                                found.push(r);
+                            }
+                        }
+                        if code_opt.is_some() && !found.is_empty() {
+                            global_stop.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                    }
+                }
+                let _ = tx_c.send(found);
+            });
+        }
+        drop(tx);
+
+        let mut out = Vec::new();
+        for batch in rx {
+            for r in batch {
+                out.push(r);
+                if target_code.is_some() {
+                    return out;
+                }
+            }
+        }
+        out
     }
 
     fn probe_http_rooms(host: &str, port: u16) -> Option<Vec<RoomCardInfo>> {
@@ -378,7 +574,7 @@ pub type PlatformWsClient = platform::NativeWsClient;
 pub type PlatformWsClient = platform::WasmWsClient;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use platform::{scan_rooms_async, scan_rooms_sync_for_code};
+pub use platform::{find_room_by_code_async, scan_rooms_async, scan_rooms_sync_for_code};
 
 #[cfg(target_arch = "wasm32")]
 pub use platform::{web_get_config, web_set_config};

@@ -19,11 +19,14 @@ pub use room_card::{
 pub use room_core::RoomLobbyCore;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use client::{scan_rooms_async, scan_rooms_sync_for_code};
+pub use client::{find_room_by_code_async, scan_rooms_async, scan_rooms_sync_for_code};
 #[cfg(target_arch = "wasm32")]
 pub use client::{web_get_config, web_set_config};
 #[cfg(not(target_arch = "wasm32"))]
-pub use nat::{detect_local_ipv4, lan_broadcast_addrs, probe_and_map_nat_async, query_stun_public_ipv4, NatProbeResult, UpnpLease};
+pub use nat::{
+    detect_all_local_ipv4s, detect_local_ipv4, lan_broadcast_addrs, lan_broadcast_addrs_all,
+    probe_and_map_nat_async, query_stun_public_ipv4, NatProbeResult, UpnpLease,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use relay::{run_relay_server, RelayHandle};
 #[cfg(not(target_arch = "wasm32"))]

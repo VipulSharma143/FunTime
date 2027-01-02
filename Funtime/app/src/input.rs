@@ -10,7 +10,32 @@ pub struct AppInputState {
     editor_drag_elem: Option<TouchElement>,
     editor_drag_touch_id: Option<u64>,
     editor_drag_offset: (f32, f32),
-    prev_text_active: bool,
+    clicked_touch_ids: Vec<u64>,
+}
+
+fn dispatch_touch_tap(session: &mut GameSession, t: &Touch, vp: (f32, f32, f32, f32), state: &mut AppInputState) -> bool {
+    let (vx, vy) = to_virtual(t.position.x, t.position.y, vp);
+    match t.phase {
+        TouchPhase::Started => {
+            if !state.clicked_touch_ids.contains(&t.id) {
+                state.clicked_touch_ids.push(t.id);
+            }
+            session.show_touch = true;
+            session.click_virtual(vx, vy)
+        }
+        TouchPhase::Ended | TouchPhase::Cancelled => {
+            let was_clicked = state.clicked_touch_ids.iter().position(|&id| id == t.id);
+            if let Some(pos) = was_clicked {
+                state.clicked_touch_ids.remove(pos);
+                false
+            } else {
+                // Fast tap where Started+Ended arrived in the same frame before polling
+                session.show_touch = true;
+                t.phase == TouchPhase::Ended && session.click_virtual(vx, vy)
+            }
+        }
+        _ => false,
+    }
 }
 
 pub fn viewport_rect() -> (f32, f32, f32, f32) {
@@ -198,21 +223,10 @@ fn handle_touch_editor_input(
 }
 
 pub fn poll_app_input(session: &mut GameSession, vp: (f32, f32, f32, f32), state: &mut AppInputState) {
-    // Sync clipboard requests from Room Card Lobby across Desktop / Android / Web
-    if let Some(copy_text) = session.take_clipboard_copy() {
-        macroquad::miniquad::window::clipboard_set(&copy_text);
+    let touches_list = touches();
+    if !touches_list.is_empty() {
+        session.show_touch = true;
     }
-    if session.take_clipboard_paste_request() {
-        if let Some(clip) = macroquad::miniquad::window::clipboard_get() {
-            session.paste_text(&clip);
-        }
-    }
-
-    let text_active_now = session.is_text_input_active();
-    if cfg!(target_os = "android") && text_active_now != state.prev_text_active {
-        macroquad::miniquad::window::show_keyboard(text_active_now);
-    }
-    state.prev_text_active = text_active_now;
 
     // 1. Key Capture Mode inside Controls Settings
     if session.is_capturing_key() {
@@ -227,9 +241,7 @@ pub fn poll_app_input(session: &mut GameSession, vp: (f32, f32, f32, f32), state
         return;
     }
 
-    let touches_list = touches();
-
-    // 2. Text input mode for Room Card Lobby (Name, Room Code/Card, Relay Addr)
+    // 2. Text input mode for Room Card Lobby (physical keyboard + full-panel touch keypad)
     if session.is_text_input_active() {
         let ctrl_or_cmd = is_key_down(KeyCode::LeftControl)
             || is_key_down(KeyCode::RightControl)
@@ -261,11 +273,7 @@ pub fn poll_app_input(session: &mut GameSession, vp: (f32, f32, f32, f32), state
             session.click_virtual(vx, vy);
         }
         for t in &touches_list {
-            if t.phase == TouchPhase::Started {
-                session.show_touch = true;
-                let (vx, vy) = to_virtual(t.position.x, t.position.y, vp);
-                session.click_virtual(vx, vy);
-            }
+            dispatch_touch_tap(session, t, vp, state);
         }
         session.input = Default::default();
         return;
@@ -374,8 +382,8 @@ pub fn poll_app_input(session: &mut GameSession, vp: (f32, f32, f32, f32), state
 
     for t in &touches_list {
         let (vx, vy) = to_virtual(t.position.x, t.position.y, vp);
-        if t.phase == TouchPhase::Started {
-            let hit = session.click_virtual(vx, vy);
+        if matches!(t.phase, TouchPhase::Started | TouchPhase::Ended | TouchPhase::Cancelled) {
+            let hit = dispatch_touch_tap(session, t, vp, state);
             if hit && !session.is_playing() {
                 continue;
             }

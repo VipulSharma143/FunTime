@@ -243,7 +243,7 @@ mod tests {
         }
 
         // Pump networking briefly until all 4 screens show 4 joined players + avatars + names
-        for _ in 0..45 {
+        for _ in 0..120 {
             let _ = host.step_simulation(STEP);
             for c in &mut clients {
                 let _ = c.step_simulation(STEP);
@@ -383,17 +383,24 @@ mod tests {
             .clone();
         assert_ne!(code, "...");
 
-        // Player 2 joins via portable Room Card string (`FT-CODE@127.0.0.1:PORT`) without preset relay!
-        let mut p2 = GameSession::from_save(3002, SaveData::default(), false);
+        // Player 2 joins with ONLY the 4-letter Room Code!
+        let mut p2 = GameSession::from_save(
+            3002,
+            SaveData {
+                relay_url: Some(relay_url.clone()),
+                ..Default::default()
+            },
+            false,
+        );
         p2.skip_boot();
         p2.open_coop_rooms();
         if let Some(lobby) = p2.room_lobby_mut() {
             lobby.player_name = "NOVA".into();
-            lobby.join_code = format!("FT-{code}@127.0.0.1:{}", relay.port);
+            lobby.join_code = code.clone();
         }
         click_action(&mut p2, UiAction::RoomUiAction(ACT_JOIN_CODE));
 
-        for _ in 0..40 {
+        for _ in 0..120 {
             let _ = host.step_simulation(STEP);
             let _ = p2.step_simulation(STEP);
             if host
@@ -403,7 +410,7 @@ mod tests {
                 && p2
                     .room_lobby()
                     .and_then(|l| l.active_room())
-                    .is_some_and(|r| r.player_count() == 2)
+                    .is_some_and(|r| r.player_count() == 2 && r.code != "...")
             {
                 break;
             }
@@ -436,16 +443,23 @@ mod tests {
         }
         assert!(host.is_playing() && p2.is_playing());
 
-        // Player 3 joins ANYTIME mid-match using portable Room Card!
-        let mut p3 = GameSession::from_save(3003, SaveData::default(), false);
+        // Player 3 joins ANYTIME mid-match using ONLY the 4-letter Room Code!
+        let mut p3 = GameSession::from_save(
+            3003,
+            SaveData {
+                relay_url: Some(relay_url),
+                ..Default::default()
+            },
+            false,
+        );
         p3.skip_boot();
         p3.open_coop_rooms();
         if let Some(lobby) = p3.room_lobby_mut() {
             lobby.player_name = "ORION".into();
-            lobby.join_code = format!("{code}@127.0.0.1:{}", relay.port);
+            lobby.join_code = code;
         }
         click_action(&mut p3, UiAction::RoomUiAction(ACT_JOIN_CODE));
-        for _ in 0..60 {
+        for _ in 0..120 {
             let _ = host.step_simulation(STEP);
             let _ = p2.step_simulation(STEP);
             let _ = p3.step_simulation(STEP);

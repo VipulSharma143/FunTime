@@ -2,6 +2,14 @@
 
 All notable player-facing updates to **Funtime** are documented in this file.
 
+## [0.1.2] - 2027-01-02
+### Improved
+- **Simple 4-Letter Room Cards Only:** Cleaned up the Multiplayer Room Card screen to use **just a 4-letter Room Code** (`CREATE ROOM` / enter 4 letters / tap an open Room Card) without relay address boxes or technical clutter.
+- **Full-Size Readable Mobile Keyboard & Responsive Tap Controls:** Typing your name or 4-letter Room Code on a mobile phone no longer pops up a system keyboard that shrinks the game screen into an unreadable strip — instead it opens a full-panel, big-button touch keypad at full 16:9 size, with responsive single-tap touch detection across Android and mobile browsers.
+
+### Fixed
+- **Reliable Same-Code Room Card Joining on Wi-Fi & Android:** Added Android Wi-Fi multicast locking, 4x faster LAN room discovery beacons, parallel local network probing (even when routers block broadcasts), and non-blocking room lookup so entering the same 4-letter Room Code connects cleanly without freezing.
+
 ## [0.1.1] - 2027-01-02
 ### Added
 - **Play With Room Cards From Anywhere, Anytime:** Room Cards now support **Drop-In Mid-Match** (friends can join an open slot even after a mission has already started), **Direct Internet UPnP/STUN Hosting** (automatic router port-mapping with shareable `CODE@IP:PORT` Room Cards when no relay server is set), and **One-Click Copy / Paste Room Cards** (`COPY CARD`, `PASTE`, and `Ctrl+V`).
